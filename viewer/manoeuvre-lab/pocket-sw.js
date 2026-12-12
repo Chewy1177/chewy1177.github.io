@@ -1,5 +1,5 @@
 /* Installed only by Pocket Knife's exported app. No API, recording or replay cache. */
-const VERSION = '126a87e0cc8b9253';
+const VERSION = '4305ed1a7abf9f72';
 const PREFIX = 'trackk-pocket-static-v1-';
 const CACHE = PREFIX + VERSION;
 const ROOT = '/viewer/manoeuvre-lab/';

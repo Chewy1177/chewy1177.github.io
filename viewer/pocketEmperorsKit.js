@@ -45,6 +45,32 @@ export const POCKET_COLORWAYS = Object.freeze({
     zipper: 0x0d1216,
     brand: 0x9bcc15,
   }),
+  kai: Object.freeze({
+    id: 'kai',
+    label: 'KAI (Fluorescent Yellow / Graphite)',
+    shell: 0xd4f522,
+    yoke: 0xc6ea1b,
+    flank: 0x94b41b,
+    waistband: 0xaad01a,
+    sleeveLeft: 0xd4f522,
+    sleeveRight: 0xd4f522,
+    pants: 0x262a24,
+    mogulBlockLeft: 0x343931,
+    mogulBlockRight: 0x343931,
+    mogulBorder: 0x181b17,
+    lateralStripeLeft: 0xd4f522,
+    lateralStripeRight: 0xd4f522,
+    armStripeLeft: 0xaad01a,
+    armStripeRight: 0xaad01a,
+    scuffGuard: 0x141714,
+    helmet: 0x464a4e,
+    goggleLens: 0xffc44d,
+    goggleFrame: 0x161b1d,
+    mask: 0x303329,
+    gloves: 0x202220,
+    zipper: 0x3a4042,
+    brand: 0x1e211d,
+  }),
   'canadian-mogul': Object.freeze({
     id: 'canadian-mogul',
     label: 'Canadian Mogul (Raisin / Slate)',
@@ -64,7 +90,7 @@ export const POCKET_COLORWAYS = Object.freeze({
     armStripeRight: 0xefb412,
     scuffGuard: 0x0d1116,
     helmet: 0x20262f,
-    goggleLens: 0xf97316,
+    goggleLens: 0xff9438,
     goggleFrame: 0x11151a,
     mask: 0x15191f,
     gloves: 0x1d2127,
@@ -90,7 +116,7 @@ export const POCKET_COLORWAYS = Object.freeze({
     armStripeRight: 0x28cde8,
     scuffGuard: 0x0f1419,
     helmet: 0x182129,
-    goggleLens: 0x38bdf8,
+    goggleLens: 0x60d5ff,
     goggleFrame: 0x11161b,
     mask: 0x161c22,
     gloves: 0x21262c,
@@ -116,7 +142,7 @@ export const POCKET_COLORWAYS = Object.freeze({
     armStripeRight: 0x0d131a,
     scuffGuard: 0x0d1217,
     helmet: 0x1a2027,
-    goggleLens: 0x46ffe1,
+    goggleLens: 0x6effe8,
     goggleFrame: 0x11151a,
     mask: 0x151b21,
     gloves: 0x20252a,
@@ -2160,10 +2186,10 @@ export function buildMontyV6Garments(root, bones, opts = {}) {
       useAlbedo: false,
     }),
     rubber: makeMat('goggle gasket and strap', 0x15181c, 0.72),
-    lens: makeMat('v6 flat-toric shield lens', cw.goggleLens, 0.06, 0.88, {
+    lens: makeMat('v6 flat-toric shield lens', cw.goggleLens, 0.14, 0.22, {
       clearcoat: 1.0,
-      clearcoatRoughness: 0.04,
-      envMapIntensity: 1.7,
+      clearcoatRoughness: 0.06,
+      envMapIntensity: 1.5,
       useAlbedo: false,
     }),
     reflective: makeMat('3M cuff trim', 0xdde3ea, 0.24, 0.35, {
@@ -2187,6 +2213,8 @@ export function buildMontyV6Garments(root, bones, opts = {}) {
       normalScale: 0.151,
     }),
   };
+  mats.lens.emissive.setHex(cw.goggleLens);
+  mats.lens.emissiveIntensity = 0.22;
 
   root.updateMatrixWorld(true);
   const boneList = Object.values(bones);
@@ -2912,7 +2940,7 @@ export function buildMontyV6Garments(root, bones, opts = {}) {
     0.0042,
     mats.lens,
     0.62,
-    (_along, a) => 0.88 + 0.18 * Math.sin(a) * 0.5,
+    (_along, a) => 1.0 + 0.12 * Math.sin(a) * 0.5,
   );
   band(
     'v6 wide goggle strap',
@@ -3366,6 +3394,9 @@ export function buildMontyV6Garments(root, bones, opts = {}) {
       const hex = nextCw[cwField];
       if (!m || !Number.isFinite(hex)) continue;
       m.color.setHex(hex);
+      if (matKey === 'lens' && m.emissive) {
+        m.emissive.setHex(hex);
+      }
       if (m.sheen > 0 && m.sheenColor) {
         m.sheenColor.setHex(hex).lerp(whiteTint, 0.3);
       }

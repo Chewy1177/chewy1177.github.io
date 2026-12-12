@@ -6,6 +6,7 @@ import { traverseTeachingMotion } from './traverseMotion.js';
 import { garlandSequenceMotion } from './garlandMotion.js';
 import { swivelPose } from './swivelMotion.js';
 import { snowTrackRow } from './teachingSnowTrack.js';
+import { computeProgressiveToeEdgeBonusDeg } from './pocketCasiBiomechanics.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const bounded = (v, low, high, fallback) =>
@@ -930,13 +931,25 @@ export function casiLessonMotion(values = {}, extensions = {}) {
             : edgeChange === 'mid-weighting'
               ? 0.65
               : 0.55;
+    let pocketToeBonusArcDeg = 0;
+    if (values.pocketToeEdgeBonus === true && activeEdge === 'toe') {
+      const fDeg = Number(values.frontBindingDeg);
+      const rDeg = Number(values.rearBindingDeg);
+      const posiSum = Number.isFinite(fDeg) && Number.isFinite(rDeg) ? fDeg + rDeg : 0;
+      const posiFade = bounded(1 - Math.max(0, posiSum - 6) / 18, 0, 1, 1);
+      pocketToeBonusArcDeg =
+        posiFade * computeProgressiveToeEdgeBonusDeg(edgeAmplitudeDeg) * loadCue ** 3;
+    }
     result = traverseTeachingMotion({
       ...common,
       mode: activeEdge,
       phase: 0.5,
       intensity: flexScale * flexCue * flexAmount,
-      edgeAmplitudeDeg: edgeAmplitudeDeg * loadCue,
+      edgeAmplitudeDeg: edgeAmplitudeDeg * loadCue + pocketToeBonusArcDeg,
     });
+    if (values.pocketToeEdgeBonus === true) {
+      result.motion.target.toeEdgeBonusDeg = Number(pocketToeBonusArcDeg.toFixed(3));
+    }
     const frontFootPivot = bounded(values.frontFootPivot, 0, 0.5, 0);
     if (frontFootPivot > 0 && Math.abs(steeringRad) > 1e-5) {
       // Shift boardPosition so steering yaw pivots slightly forward toward the leading foot
@@ -1760,6 +1773,7 @@ export function pocketKnifeMotion(values = {}) {
       ...values,
       progressiveTurnPacing: values.family === 'linked',
       pocketLookAhead: values.family === 'linked',
+      pocketToeEdgeBonus: values.family === 'linked',
       turnStyle: percent === 100 ? 'carve' : values.turnStyle === 'blend' ? 'blend' : 'sliding',
       slidingAmount: 1 - percent / 100,
     });

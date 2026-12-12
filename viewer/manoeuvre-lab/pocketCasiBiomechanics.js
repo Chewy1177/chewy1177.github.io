@@ -2,7 +2,7 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Number.isFinite(v) ? v : 
 
 export const CASI_BIOMECHANICS_SPEC = Object.freeze({
   schema: 'TrackkCasiBiomechanicsV1',
-  revision: 'V8.4',
+  revision: 'V8.5',
   sources: Object.freeze([
     'CASI Reference Guide Ch.4 Skills Concept pp. 43-59',
     'CASI Reference Guide App.3 Physics & Biomechanics pp. 143-150',
@@ -14,7 +14,17 @@ export const CASI_BIOMECHANICS_SPEC = Object.freeze({
   posteriorPelvicTuckMaxDeg: 11.5,
   maxRadialReachM: 0.726,
   inclinationExcessPastBoardDeg: 0,
+  progressiveToeEdgeBonusMaxDeg: 5.0,
 });
+
+export function computeProgressiveToeEdgeBonusDeg(baseEdgeAmpDeg = 0) {
+  const e = clamp(baseEdgeAmpDeg, 0, 45);
+  if (e <= 1e-4) return 0;
+  const lowFade = clamp(e / 16, 0, 1);
+  const progT = clamp((e - 14) / 13, 0, 1);
+  const progS = progT * progT * (3 - 2 * progT);
+  return lowFade * lowFade * (0.65 + 4.35 * progS);
+}
 
 export function computeEffectiveEdgingBlend({ inclinationPercent = 0, slidingAmount = 0 } = {}) {
   const inclRatio = clamp(inclinationPercent / 100, 0, 1);
@@ -37,30 +47,59 @@ export function solveCasiEdgingTorsoPelvisAngles({
   heelBlend = 0.5,
   smoothLoad = 0,
   shortAng = 0,
+  shortGeom = 0,
   effAng = 1,
   posiP = 0,
   balancedSpineFoldDeg = 0,
   posteriorPelvicTuckRawDeg = 0,
   trunkSideBendExtraDeg = 0,
+  flatCenterHingeDeg = 0,
 } = {}) {
   const insideRoll = -boardRollDeg;
   const absRoll = Math.abs(boardRollDeg);
   const insideSign = insideRoll >= 0 ? 1 : -1;
-  const trunkAngToeDeg = Math.min(absRoll * 0.45, 3.5 + 0.24 * absRoll + 2.5 * shortAng);
-  const trunkAngHeelDeg = Math.min(absRoll * 0.65, 5.0 + 0.31 * absRoll + 1.0 * shortAng);
+  const duckHinge = clamp(1 - 1.6 * posiP, 0, 1);
+  const trunkAngToeDeg = Math.min(
+    absRoll * (0.45 - 0.05 * duckHinge),
+    3.5 -
+      0.5 * duckHinge +
+      (0.24 - 0.05 * duckHinge) * absRoll +
+      (2.5 - 0.7 * duckHinge) * shortAng,
+  );
+  const medLong = 1 - 0.91 * shortGeom;
+  const pelvMedLong = 1 - shortGeom;
+  const trunkAngHeelDeg = Math.min(
+    absRoll * (0.65 + 0.22 * duckHinge * medLong) - 0.4 * duckHinge * shortGeom,
+    5.0 +
+      3.0 * duckHinge * medLong +
+      (0.31 + 0.22 * duckHinge * medLong) * absRoll +
+      (1.0 - 1.1 * duckHinge) * shortGeom,
+  );
+  const pelvHeelRefDeg = Math.min(
+    absRoll * (0.65 + 0.22 * duckHinge * pelvMedLong) - 0.3 * duckHinge * shortGeom,
+    5.0 +
+      3.0 * duckHinge * pelvMedLong +
+      (0.31 + 0.22 * duckHinge * pelvMedLong) * absRoll +
+      0.7 * shortGeom,
+  );
   const pelvAngToeDeg = trunkAngToeDeg * 0.65 * (1 - 0.65 * posiP);
-  const pelvAngHeelDeg = trunkAngHeelDeg * 0.48 * (1 - 0.65 * posiP);
+  const pelvAngHeelDeg =
+    pelvHeelRefDeg * (0.48 + 0.08 * duckHinge * pelvMedLong) * (1 - 0.65 * posiP);
 
   // Taper posterior pelvic tuck slightly at loaded heelside apex so pelvZ keeps hip abduction
   // <= 25 deg while lumbar fold stays <= 16 deg and trunkZ remains strictly upright (+insideSign).
-  const activePelvicTuckDeg = posteriorPelvicTuckRawDeg * (1 - 0.12 * heelBlend * smoothLoad);
+  const activePelvicTuckDeg = posteriorPelvicTuckRawDeg * (1 - 0.08 * heelBlend * smoothLoad);
+  // Flat-base forward centering hinge vanishes cleanly (C2 quintic) by |roll| = 6 deg so it never adds reverse-lean at >= 8 deg.
+  const flatT = clamp(absRoll / 6.0, 0, 1);
+  const flatOnlyWeight = 1 - flatT * flatT * flatT * (flatT * (flatT * 6 - 15) + 10);
+  const flatHingeTerm = -stanceSign * flatCenterHingeDeg * flatOnlyWeight;
   const trunkZ_Ang =
-    insideSign * (trunkAngToeDeg * (1 - heelBlend) + trunkAngHeelDeg * heelBlend) * smoothLoad -
+    insideSign * (trunkAngToeDeg * (1 - heelBlend) + trunkAngHeelDeg * heelBlend) * smoothLoad +
+    flatHingeTerm -
     stanceSign * balancedSpineFoldDeg;
   const pelvZEdgingDeg =
-    insideSign *
-      (pelvAngToeDeg * (1 - heelBlend) + pelvAngHeelDeg * heelBlend) *
-      smoothLoad *
+    (insideSign * (pelvAngToeDeg * (1 - heelBlend) + pelvAngHeelDeg * heelBlend) * smoothLoad +
+      0.55 * flatHingeTerm) *
       effAng || 0;
   const pelvSagittalTuckDeg = stanceSign * activePelvicTuckDeg * effAng || 0;
 
@@ -110,6 +149,7 @@ export function solvePocketCasiTurnBiomechanics({
   const smoothLoad = absLoad * absLoad * (3 - 2 * absLoad);
 
   const posiP = posi?.posiFactor ?? 0;
+  const duckOnly = clamp(1 - 1.6 * posiP, 0, 1);
   const coneEnvelope = clamp(1 - 1.35 * posiP, 0, 1);
 
   const shortness = clamp((6.0 - corridorM) / 3.5, 0, 1);
@@ -150,10 +190,18 @@ export function solvePocketCasiTurnBiomechanics({
   const pxTrans =
     toeSign *
     (isDown
-      ? (-0.055 + 0.035 * effIncl - 0.024 * dynShort) * (1 - 0.55 * posiP)
+      ? (-0.055 +
+          0.019 * duckOnly +
+          (0.035 + 0.014 * duckOnly) * effIncl -
+          (0.024 - 0.002 * duckOnly) * dynShort) *
+        (1 - 0.55 * posiP)
       : isMid
-        ? (-0.022 + 0.02 * effIncl - 0.018 * dynShort) * (1 - 0.65 * posiP)
-        : 0.022 * (1 - 0.5 * posiP));
+        ? (-0.022 +
+            0.026 * duckOnly +
+            (0.02 + 0.014 * duckOnly) * effIncl -
+            (0.018 - 0.002 * duckOnly) * dynShort) *
+          (1 - 0.65 * posiP)
+        : (0.022 + 0.028 * duckOnly + 0.006 * duckOnly * effIncl) * (1 - 0.5 * posiP));
 
   const pyTrans = isDown
     ? (-0.088 * retractionDrive +
@@ -163,14 +211,16 @@ export function solvePocketCasiTurnBiomechanics({
         (1 - 0.88 * posiP) +
       0.006 * posiP
     : isMid
-      ? (-0.046 + 0.024 * effIncl - 0.036 * shortAng - 0.026 * dynShort) * (1 - 0.85 * posiP) +
+      ? (-0.046 + 0.024 * effIncl - (0.036 + 0.018 * heelBlend) * shortAng - 0.026 * dynShort) *
+          (1 - 0.85 * posiP) +
         0.006 * posiP
-      : (0.039 + 0.005 * effIncl + 0.012 * shortAng) * (1 - 0.75 * posiP);
+      : (0.041 + 0.005 * effIncl + 0.012 * shortAng) * (1 - 0.75 * posiP);
 
   // Law 3: CASI Edging Decomposition, Inclination plus Angulation (CASI pp. 49-50, 148).
-  const pxInclToe = 0.034 * (1 - 0.85 * posiP) + 0.0005 * absRoll * (1 - 0.6 * posiP);
-  const pxInclApex =
-    insideSign * (pxInclToe * (1 - heelBlend) + (0.018 + 0.0009 * absRoll) * heelBlend);
+  const pxInclToe =
+    (0.034 + 0.024 * duckOnly) * (1 - 0.85 * posiP) + 0.0005 * absRoll * (1 - 0.6 * posiP);
+  const pxInclHeel = 0.018 - 0.011 * duckOnly + (0.0009 - 0.0003 * duckOnly) * absRoll;
+  const pxInclApex = insideSign * (pxInclToe * (1 - heelBlend) + pxInclHeel * heelBlend);
   const pyInclApex =
     (isDown
       ? 0.026 * (1 - heelBlend) + 0.024 * heelBlend
@@ -181,30 +231,37 @@ export function solvePocketCasiTurnBiomechanics({
 
   const pyShortArcDrop =
     (isMid
-      ? -0.014 * (1 - heelBlend) - 0.018 * heelBlend
+      ? (-0.014 + 0.004 * duckOnly) * (1 - heelBlend) - 0.018 * heelBlend
       : isDown
-        ? -0.024 * (1 - heelBlend) - 0.034 * heelBlend
-        : -0.046 * (1 - heelBlend) - 0.086 * heelBlend) * shortAng;
-  const shortHeelwardConeX = -toeSign * (0.032 * (1 - heelBlend) + 0.042 * heelBlend) * shortAng;
+        ? (-0.024 + 0.008 * duckOnly) * (1 - heelBlend) - 0.034 * heelBlend
+        : (-0.046 + 0.022 * duckOnly) * (1 - heelBlend) - 0.086 * heelBlend) * shortAng;
+  const shortHeelwardConeX =
+    -toeSign *
+    ((0.032 - 0.022 * duckOnly) * (1 - heelBlend) + (0.042 - 0.022 * duckOnly) * heelBlend) *
+    shortAng;
 
+  const pxAngToe = (0.01 + 0.034 * duckOnly) * (1 - 0.8 * posiP) + 0.0004 * absRoll * duckOnly;
+  const pxAngHeel =
+    (0.038 - 0.022 * duckOnly) * (1 - 0.4 * posiP) + (0.001 - 0.0004 * duckOnly) * absRoll;
   const pxAngApex =
-    insideSign *
-      (0.01 * (1 - 0.8 * posiP) * (1 - heelBlend) +
-        (0.038 * (1 - 0.4 * posiP) + 0.001 * absRoll) * heelBlend) +
-    shortHeelwardConeX;
+    insideSign * (pxAngToe * (1 - heelBlend) + pxAngHeel * heelBlend) + shortHeelwardConeX;
 
+  const pyToeAng = -0.034 + 0.035 * duckOnly;
   const pyAngApex =
     (isDown
-      ? (-0.037 * (1 - heelBlend) - 0.05 * heelBlend) * (1 - 0.85 * posiP)
+      ? ((-0.037 + 0.031 * duckOnly) * (1 - heelBlend) - 0.046 * heelBlend) * (1 - 0.85 * posiP)
       : isMid
-        ? (-0.034 * (1 - heelBlend) - 0.046 * heelBlend) * (1 - 0.85 * posiP)
-        : (-0.034 * (1 - heelBlend) - 0.054 * heelBlend) * (1 - 0.85 * posiP)) + pyShortArcDrop;
+        ? ((-0.034 + 0.027 * duckOnly) * (1 - heelBlend) - 0.046 * heelBlend) * (1 - 0.85 * posiP)
+        : (pyToeAng * (1 - heelBlend) - 0.054 * heelBlend) * (1 - 0.85 * posiP)) + pyShortArcDrop;
 
   const alpineT = clamp((posiP - 0.72) / 0.28, 0, 1);
   const alpineS = alpineT * alpineT * (3 - 2 * alpineT);
   // Law 4: CASI App. 4 Coupled Squat, Wall-Sit vs Sprinter & Posterior Pelvic Tilt (pp. 154-158).
   const toeBlendArch = 4 * effIncl * effAng * (1 - heelBlend) * (1 - alpineS);
-  const pxApex = pxAngApex * effAng + pxInclApex * effIncl - insideSign * 0.032 * toeBlendArch;
+  const pxApex =
+    pxAngApex * effAng +
+    pxInclApex * effIncl -
+    insideSign * (0.032 - 0.018 * duckOnly) * toeBlendArch;
   const pyApex = pyAngApex * effAng + pyInclApex * effIncl;
 
   const heightRatio = riderHeightCm / 178;
@@ -328,7 +385,7 @@ export function solvePocketCasiTurnBiomechanics({
   const compactConeFade = clamp((0.5 - posiP) / 0.12, 0, 1);
   const coneActive = isCompactTrans ? compactConeFade : clamp(shortAng / 0.18, 0, 1);
   if (coneActive > 1e-4) {
-    const coneZeroPy = -0.042 + 0.135 * posiP;
+    const coneZeroPy = -0.042 + 0.004 * duckOnly + 0.135 * posiP;
     const minHeelwardM = (coneZeroPy - py) * 1.15;
     const curHeelwardM = -toeSign * px;
     const smoothMargin = 0.022;
@@ -371,7 +428,12 @@ export function solvePocketCasiTurnBiomechanics({
   );
 
   const balancedSpineFoldDeg =
-    dynShort * heelBlend * (isCompactTrans ? 1.5 * reboundRetractWave : 1.0 * completionPulse);
+    dynShort *
+    heelBlend *
+    (isCompactTrans
+      ? (1.5 - 0.3 * duckOnly) * reboundRetractWave
+      : (1.0 - 0.2 * duckOnly) * completionPulse);
+  const flatCenterHingeDeg = 6.2 * duckOnly;
 
   const { trunkZDeg, pelvZDeg, pelvZEdgingDeg, pelvSagittalTuckDeg } =
     solveCasiEdgingTorsoPelvisAngles({
@@ -380,11 +442,13 @@ export function solvePocketCasiTurnBiomechanics({
       heelBlend,
       smoothLoad,
       shortAng,
+      shortGeom: shortness * coneEnvelope,
       effAng,
       posiP,
       balancedSpineFoldDeg,
       posteriorPelvicTuckRawDeg,
       trunkSideBendExtraDeg: (posi?.trunkSideBendExtraDeg ?? 0) * (1 - 0.12 * shortness),
+      flatCenterHingeDeg,
     });
 
   // Law 5: CASI Fore/Aft Initiation-to-Tail-Rebound Pedalling + Coronal Hip Drop (CASI pp. 59, 148-149).

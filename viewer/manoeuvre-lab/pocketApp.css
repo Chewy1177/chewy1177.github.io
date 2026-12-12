@@ -1185,7 +1185,10 @@ body.pocket-ksm-simplified
 
 .pk-outfit-row {
   display: grid;
-  grid-template-columns: minmax(0, 0.92fr) minmax(0, 0.92fr) minmax(0, 0.92fr) minmax(0, 1.34fr);
+  grid-template-columns: minmax(0, 0.94fr) minmax(0, 0.74fr) minmax(0, 0.92fr) minmax(
+      0,
+      0.92fr
+    ) minmax(0, 1.38fr);
   gap: 4px;
   width: 100%;
   min-width: 0;
