@@ -35,6 +35,7 @@ import {
   createSquigglesSnowDecorations,
 } from './pocketWireframeAndSquiggles.js';
 import { createPocketV63Overlay, createTailLowCameraController } from './pocketTrackAndTailCam.js';
+import { createSlopeSideCameraController } from './pocketSlopeSideCam.js';
 
 // Isolated authored lesson. No live replay state or sensor samples are changed.
 export function createTraverseScene(container, extensions = {}) {
@@ -121,10 +122,106 @@ export function createTraverseScene(container, extensions = {}) {
   const squigglesDecorations = createSquigglesSnowDecorations(THREE, scene);
   const pocketV63Overlay = createPocketV63Overlay(THREE, scene, environment);
   const tailLowCam = createTailLowCameraController(THREE);
+  const slopeSideCam = createSlopeSideCameraController(THREE);
+  let slopeTrackBoundsCache = null;
+  let savedFogState = null;
   let lastTrackSamples = [];
   const terrainNotice = container.querySelector('.teaching-terrain-credits p');
   const flatTerrainNotice = terrainNotice?.textContent;
-  const camera = new THREE.PerspectiveCamera(37, 1, 0.05, 60);
+  const defaultCameraFar = 60;
+  const camera = new THREE.PerspectiveCamera(37, 1, 0.05, defaultCameraFar);
+  const computeSlopeRunBounds = (result, opts) => {
+    const trackRows = opts.completeTrack?.fullRows ?? opts.completeTrack?.rows ?? null;
+    const trackKey = opts.completeTrack?.baseKey ?? opts.completeTrack?.key ?? null;
+    if (Array.isArray(trackRows) && trackRows.length >= 2) {
+      if (
+        !slopeTrackBoundsCache ||
+        slopeTrackBoundsCache.key !== trackKey ||
+        slopeTrackBoundsCache.len !== trackRows.length
+      ) {
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minZ = Infinity;
+        let maxZ = -Infinity;
+        for (let i = 0; i < trackRows.length; i++) {
+          const row = trackRows[i];
+          const cx = row?.centre?.x;
+          const cz = row?.centre?.z;
+          if (Number.isFinite(cx)) {
+            if (cx < minX) minX = cx;
+            if (cx > maxX) maxX = cx;
+          }
+          for (const zVal of [cz, row?.left?.z, row?.right?.z]) {
+            if (Number.isFinite(zVal)) {
+              if (zVal < minZ) minZ = zVal;
+              if (zVal > maxZ) maxZ = zVal;
+            }
+          }
+        }
+        slopeTrackBoundsCache = { key: trackKey, len: trackRows.length, minX, maxX, minZ, maxZ };
+      }
+      const { minX, maxX, minZ, maxZ } = slopeTrackBoundsCache;
+      if (
+        Number.isFinite(minX) &&
+        Number.isFinite(maxX) &&
+        maxX > minX &&
+        Number.isFinite(minZ) &&
+        Number.isFinite(maxZ)
+      ) {
+        const corridorWidthM =
+          Number.isFinite(opts.corridor?.widthM) && opts.corridor.widthM > 0
+            ? opts.corridor.widthM
+            : Number.isFinite(opts.corridorWidthM) && opts.corridorWidthM > 0
+              ? opts.corridorWidthM
+              : Math.max(2, maxZ - minZ);
+        return {
+          minX,
+          maxX,
+          runLengthM: Math.max(10, maxX - minX),
+          corridorMinZ: minZ,
+          corridorMaxZ: maxZ,
+          corridorWidthM,
+        };
+      }
+    }
+    if (
+      opts.corridor &&
+      Number.isFinite(opts.corridor.minX) &&
+      Number.isFinite(opts.corridor.maxX) &&
+      opts.corridor.maxX > opts.corridor.minX &&
+      Number.isFinite(opts.corridor.minZ) &&
+      Number.isFinite(opts.corridor.maxZ)
+    ) {
+      return {
+        minX: opts.corridor.minX,
+        maxX: opts.corridor.maxX,
+        runLengthM: Math.max(10, opts.corridor.maxX - opts.corridor.minX),
+        corridorMinZ: opts.corridor.minZ,
+        corridorMaxZ: opts.corridor.maxZ,
+        corridorWidthM:
+          Number.isFinite(opts.corridor.widthM) && opts.corridor.widthM > 0
+            ? opts.corridor.widthM
+            : Math.max(2, opts.corridor.maxZ - opts.corridor.minZ),
+      };
+    }
+    const fallbackWidthM =
+      Number.isFinite(opts.corridorWidthM) && opts.corridorWidthM > 0 ? opts.corridorWidthM : 6.5;
+    const fallbackCycles = Math.max(
+      1,
+      Number.isFinite(result.sequence?.cycles) ? result.sequence.cycles : 4,
+    );
+    const displacement = Number.isFinite(result.loopReset?.displacementM)
+      ? result.loopReset.displacementM
+      : Math.max(20, 10 * fallbackCycles * (fallbackWidthM / 5));
+    return {
+      minX: 0,
+      maxX: displacement,
+      runLengthM: Math.max(10, displacement),
+      corridorMinZ: -fallbackWidthM * 0.5,
+      corridorMaxZ: fallbackWidthM * 0.5,
+      corridorWidthM: fallbackWidthM,
+    };
+  };
   const travelGroup = new THREE.Group();
   scene.add(travelGroup);
   const assembly = new THREE.Group();
@@ -601,7 +698,23 @@ export function createTraverseScene(container, extensions = {}) {
     ds.teachingReferenceMeasured = 'false';
     environment.surface.setRelief(showTravelReferences ? 1.3 : 0.7);
     environment.ground.material.color.setHex(0xe9f0f6);
-    environment.follow(worldPosition.x, worldPosition.z);
+    const isSlopeSide =
+      opts.cameraView === 'slope-side' && !result.staticEdging && !result.drill?.boardOffAnalogy;
+    const slopeBounds = isSlopeSide ? computeSlopeRunBounds(result, opts) : null;
+    if (isSlopeSide && slopeBounds) {
+      const midX = (slopeBounds.minX + slopeBounds.maxX) * 0.5;
+      const midZ = (slopeBounds.corridorMinZ + slopeBounds.corridorMaxZ) * 0.5;
+      const midWorld = support.point({ x: midX, y: 0, z: midZ });
+      const neededSpanM = Math.max(slopeBounds.runLengthM + 140, slopeBounds.corridorWidthM + 120);
+      const groundScale = Math.max(1, Math.ceil(neededSpanM / 80));
+      environment.ground.scale.set(groundScale, 1, groundScale);
+      environment.follow(midWorld.x, midWorld.z);
+    } else {
+      if (environment.ground.scale.x !== 1 || environment.ground.scale.z !== 1) {
+        environment.ground.scale.set(1, 1, 1);
+      }
+      environment.follow(worldPosition.x, worldPosition.z);
+    }
     environment.ground.quaternion.copy(support.rotation);
     environment.ground.position.copy(
       support.gravityProjection(environment.ground.position, -0.018),
@@ -1391,53 +1504,114 @@ export function createTraverseScene(container, extensions = {}) {
     if (old.x !== width || old.y !== height) renderer.setSize(width, height, false);
     const isTailLow =
       opts.cameraView === 'tail-low' && !result.staticEdging && !result.drill?.boardOffAnalogy;
-    if (isTailLow) {
-      const pelvisSnowH = pelvis.position.clone().sub(worldPosition).dot(support.normal);
-      const tailFraming = tailLowCam.apply({
+    if (isSlopeSide && slopeBounds) {
+      tailLowCam.reset();
+      if (scene.fog) {
+        if (!savedFogState) {
+          savedFogState = {
+            near: scene.fog.near,
+            far: scene.fog.far,
+            density: scene.fog.density,
+          };
+        }
+        if ('near' in scene.fog && 'far' in scene.fog) {
+          scene.fog.near = Math.max(savedFogState.near ?? 0, slopeBounds.runLengthM * 1.4 + 80);
+          scene.fog.far = Math.max(savedFogState.far ?? 0, slopeBounds.runLengthM * 2.6 + 180);
+        }
+        if ('density' in scene.fog && Number.isFinite(savedFogState.density)) {
+          scene.fog.density = Math.min(savedFogState.density, 0.00015);
+        }
+      }
+      const slopeFraming = slopeSideCam.apply({
         camera,
         support,
         worldPosition,
-        headingRad: result.headingRad,
-        boardRollDeg: example.target.boardRollDeg,
-        pelvisHeightM: pelvisSnowH,
+        riderPosition: result.position,
+        runLengthM: slopeBounds.runLengthM,
+        corridorMinZ: slopeBounds.corridorMinZ,
+        corridorMaxZ: slopeBounds.corridorMaxZ,
+        corridorWidthM: slopeBounds.corridorWidthM,
         zoom: opts.zoom ?? 1,
+        sideSign: opts.slopeSideSign ?? 1,
         phase: opts.phase ?? 0,
         aspect: width / height,
+        runKey: String(opts.trackKey ?? opts.mode ?? ''),
+        durationSec: opts.loopDurationSec,
       });
-      ds.tailCamFraming = JSON.stringify(tailFraming);
-      ds.tailCamOrbitAz = String(tailFraming.orbitAzDeg ?? 180);
-      ds.tailCamOrbitEl = String(tailFraming.orbitElDeg ?? 12);
-      ds.tailCamOrbitZoom = String(tailFraming.orbitZoom ?? 1);
-      ds.cameraMode = 'tail-low';
-    } else {
-      tailLowCam.reset();
-      delete ds.tailCamOrbitAz;
-      delete ds.tailCamOrbitEl;
-      delete ds.tailCamOrbitZoom;
-      if (camera.fov !== 37) camera.fov = 37;
-      camera.aspect = width / height;
-      camera.updateProjectionMatrix();
-      const elevation = THREE.MathUtils.degToRad(opts.elevation ?? 25),
-        azimuth = THREE.MathUtils.degToRad(opts.azimuth ?? -55);
-      const distance = 4.1 / (opts.zoom ?? 1);
-      const target = worldPosition.clone().add(new THREE.Vector3(0, opts.cameraFocusY ?? 0.83, 0));
-      camera.position
-        .copy(target)
-        .add(
-          new THREE.Vector3(
-            Math.sin(azimuth) * Math.cos(elevation),
-            Math.sin(elevation),
-            Math.cos(azimuth) * Math.cos(elevation),
-          ).multiplyScalar(distance),
-        );
-      camera.up.set(
-        -Math.sin(azimuth) * Math.sin(elevation),
-        Math.cos(elevation),
-        -Math.cos(azimuth) * Math.sin(elevation),
-      );
-      camera.lookAt(target);
+      ds.slopeCamFraming = JSON.stringify(slopeFraming);
       delete ds.tailCamFraming;
-      ds.cameraMode = 'orbit';
+      ds.tailCamOrbitAz = String(slopeFraming.orbitAzDeg ?? -65);
+      ds.tailCamOrbitEl = String(slopeFraming.orbitElDeg ?? 8);
+      ds.tailCamOrbitZoom = String(slopeFraming.orbitZoom ?? 1);
+      ds.cameraMode = 'slope-side';
+    } else {
+      slopeSideCam.reset();
+      delete ds.slopeCamFraming;
+      if (camera.far !== defaultCameraFar) {
+        camera.far = defaultCameraFar;
+      }
+      if (savedFogState && scene.fog) {
+        if ('near' in scene.fog && Number.isFinite(savedFogState.near)) {
+          scene.fog.near = savedFogState.near;
+        }
+        if ('far' in scene.fog && Number.isFinite(savedFogState.far)) {
+          scene.fog.far = savedFogState.far;
+        }
+        if ('density' in scene.fog && Number.isFinite(savedFogState.density)) {
+          scene.fog.density = savedFogState.density;
+        }
+        savedFogState = null;
+      }
+      if (isTailLow) {
+        const pelvisSnowH = pelvis.position.clone().sub(worldPosition).dot(support.normal);
+        const tailFraming = tailLowCam.apply({
+          camera,
+          support,
+          worldPosition,
+          headingRad: result.headingRad,
+          boardRollDeg: example.target.boardRollDeg,
+          pelvisHeightM: pelvisSnowH,
+          zoom: opts.zoom ?? 1,
+          phase: opts.phase ?? 0,
+          aspect: width / height,
+        });
+        ds.tailCamFraming = JSON.stringify(tailFraming);
+        ds.tailCamOrbitAz = String(tailFraming.orbitAzDeg ?? 180);
+        ds.tailCamOrbitEl = String(tailFraming.orbitElDeg ?? 12);
+        ds.tailCamOrbitZoom = String(tailFraming.orbitZoom ?? 1);
+        ds.cameraMode = 'tail-low';
+      } else {
+        tailLowCam.reset();
+        delete ds.tailCamOrbitAz;
+        delete ds.tailCamOrbitEl;
+        delete ds.tailCamOrbitZoom;
+        if (camera.fov !== 37) camera.fov = 37;
+        camera.aspect = width / height;
+        camera.updateProjectionMatrix();
+        const elevation = THREE.MathUtils.degToRad(opts.elevation ?? 25),
+          azimuth = THREE.MathUtils.degToRad(opts.azimuth ?? -55);
+        const distance = 4.1 / (opts.zoom ?? 1);
+        const target = worldPosition
+          .clone()
+          .add(new THREE.Vector3(0, opts.cameraFocusY ?? 0.83, 0));
+        camera.position
+          .copy(target)
+          .add(
+            new THREE.Vector3(
+              Math.sin(azimuth) * Math.cos(elevation),
+              Math.sin(elevation),
+              Math.cos(azimuth) * Math.cos(elevation),
+            ).multiplyScalar(distance),
+          );
+        camera.up.set(
+          -Math.sin(azimuth) * Math.sin(elevation),
+          Math.cos(elevation),
+          -Math.cos(azimuth) * Math.sin(elevation),
+        );
+        camera.lookAt(target);
+        delete ds.tailCamFraming;
+        ds.cameraMode = 'orbit';
+      }
     }
     ds.cameraFocusY = String(opts.cameraFocusY ?? 0.83);
     ds.staticEdging = JSON.stringify(result.staticEdging ?? null);

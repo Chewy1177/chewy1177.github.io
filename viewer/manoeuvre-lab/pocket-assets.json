@@ -1,6 +1,6 @@
 {
   "schema": "TrackkPocketStaticV1",
-  "revision": "21ce6fd2c72c64f6",
+  "revision": "efdd9af5b4eedb53",
   "startUrl": "/viewer/manoeuvre-lab/research-catalogue.html?app=pocket&lesson=pocket-knife",
   "assets": [
     "/index.html",
@@ -42,6 +42,7 @@
     "/viewer/manoeuvre-lab/pocketCoachConfig.js",
     "/viewer/manoeuvre-lab/pocketFeedbackDefault.js",
     "/viewer/manoeuvre-lab/pocketInstall.js",
+    "/viewer/manoeuvre-lab/pocketSlopeSideCam.js",
     "/viewer/manoeuvre-lab/pocketStanceKinematics.js",
     "/viewer/manoeuvre-lab/pocketTrackAndTailCam.js",
     "/viewer/manoeuvre-lab/pocketWireframeAndSquiggles.js",

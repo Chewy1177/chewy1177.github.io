@@ -1311,3 +1311,86 @@ body.pocket-ksm-simplified
   color: #f1f5f9 !important;
   border: 1px solid rgba(148, 163, 184, 0.35) !important;
 }
+
+/* ==========================================================================
+   V8.3 Slope Side Coach Pan Camera Bar & Run Loop Selector (Mobile 360px Clean)
+   ========================================================================== */
+.pk-view-row [data-pk-view='slope-side'] {
+  order: 7;
+  grid-column: 1 / -1;
+  background: rgba(15, 23, 42, 0.92) !important;
+  border: 1px solid rgba(56, 189, 248, 0.42) !important;
+  color: #e0f2fe !important;
+}
+
+.pk-view-row [data-pk-view='slope-side'][aria-pressed='true'] {
+  background: rgba(16, 185, 129, 0.24) !important;
+  border-color: rgba(52, 211, 153, 0.8) !important;
+  color: #d1fae5 !important;
+  box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.32);
+}
+
+.pk-slope-turns-row {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  background: rgba(15, 23, 42, 0.84);
+  border: 1px solid rgba(52, 211, 153, 0.32);
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+
+.pk-slope-turns-row[hidden] {
+  display: none !important;
+}
+
+.pk-slope-turns-eyebrow {
+  margin: 0;
+  color: #a7f3d0;
+}
+
+.pk-slope-turns-btns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+.pk-slope-turn-btn {
+  min-width: 0 !important;
+  min-height: 38px !important;
+  padding: 6px 4px !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  line-height: 1.15 !important;
+  border-radius: 8px !important;
+  background: rgba(30, 41, 59, 0.86) !important;
+  color: #cbd5e1 !important;
+  border: 1px solid rgba(148, 163, 184, 0.28) !important;
+  white-space: nowrap;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.pk-slope-turn-btn[aria-pressed='true'] {
+  background: rgba(16, 185, 129, 0.24) !important;
+  color: #d1fae5 !important;
+  border-color: rgba(52, 211, 153, 0.78) !important;
+}
+
+@media (max-width: 360px) {
+  .pk-slope-turns-row {
+    padding: 7px 8px;
+  }
+  .pk-slope-turns-btns {
+    gap: 5px;
+  }
+  .pk-slope-turn-btn {
+    font-size: 11.5px !important;
+    padding: 6px 2px !important;
+  }
+}

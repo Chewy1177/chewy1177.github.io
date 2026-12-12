@@ -55,6 +55,11 @@ import {
   mountStudentFeedbackLayout,
 } from './feedbackDefaults.js';
 import { computePhaseTickMarkers, describeLiveTurnPhase } from './pocketCoachConfig.js';
+import {
+  computeSlopeSideDurationScale,
+  computeSlopeSideRunCycles,
+  DEFAULT_SLOPE_SIDE_TURNS,
+} from './pocketSlopeSideCam.js';
 import { seriesBLessons, seriesBLessonById, SERIES_B_VERSION } from './seriesBLessons.js';
 import {
   captureFeedbackAsset,
@@ -767,6 +772,42 @@ function showList(show) {
   notifyStudio();
   start();
 }
+function resolveActiveRunTiming() {
+  const midRunSwitchTurns = Math.max(
+    0,
+    Math.min(8, Math.round(Number(document.body?.dataset?.pocketMidRunSwitchTurns) || 0)),
+  );
+  const isSlopeSideRun =
+    Boolean(lesson.pocketKnife) &&
+    document.body?.dataset?.pocketCameraView === 'slope-side' &&
+    midRunSwitchTurns === 0;
+  const baseCycles = Number.isFinite(lesson.cycles) && lesson.cycles > 0 ? lesson.cycles : 4;
+  const baseDurationSec =
+    Number.isFinite(lesson.durationSec) && lesson.durationSec > 0 ? lesson.durationSec : 20;
+  if (!isSlopeSideRun) {
+    return {
+      midRunSwitchTurns,
+      isSlopeSideRun: false,
+      slopeTurns: null,
+      baseCycles,
+      activeCycles: midRunSwitchTurns > 0 ? midRunSwitchTurns : baseCycles,
+      loopDurationSec: baseDurationSec,
+    };
+  }
+  const rawTurns = Number(document.body?.dataset?.pocketSlopeTurns);
+  const slopeTurns =
+    Number.isFinite(rawTurns) && rawTurns >= 2 ? rawTurns : DEFAULT_SLOPE_SIDE_TURNS;
+  const activeCycles = computeSlopeSideRunCycles(slopeTurns);
+  const durationScale = computeSlopeSideDurationScale({ activeCycles, baseCycles });
+  return {
+    midRunSwitchTurns,
+    isSlopeSideRun: true,
+    slopeTurns,
+    baseCycles,
+    activeCycles,
+    loopDurationSec: baseDurationSec * durationScale,
+  };
+}
 function draw() {
   if (disposed || suspended) return;
   const showAbstract = !lesson.studioUrl && !lesson.pending;
@@ -890,13 +931,13 @@ function draw() {
   opts.stanceWidthCm = stanceWidthCm;
   opts.boardLengthCm = boardLengthCm;
   opts.inclinationPercent = inclinationPercent;
-  const midRunSwitchTurns = Math.max(
-    0,
-    Math.min(8, Math.round(Number(document.body?.dataset?.pocketMidRunSwitchTurns) || 0)),
-  );
-  if (lesson.pocketKnife && midRunSwitchTurns > 0) {
-    opts.midRunSwitchTurns = midRunSwitchTurns;
-    opts.cycles = midRunSwitchTurns;
+  const runTiming = resolveActiveRunTiming();
+  if (lesson.pocketKnife && runTiming.midRunSwitchTurns > 0) {
+    opts.midRunSwitchTurns = runTiming.midRunSwitchTurns;
+    opts.cycles = runTiming.midRunSwitchTurns;
+  } else if (runTiming.isSlopeSideRun) {
+    opts.allowExtendedRunCycles = true;
+    opts.cycles = runTiming.activeCycles;
   }
   const rawFrontPivot = Number(document.body?.dataset?.pocketFrontFootPivot);
   const frontFootPivot =
@@ -1001,13 +1042,18 @@ function draw() {
         )
       ) {
         const key = JSON.stringify({ ...opts, phase: 0 });
-        if (completeTrackCache?.key !== key)
+        if (completeTrackCache?.key !== key) {
+          const baseTrackSamples = lesson.trackAsCreated ? 1536 : 768;
+          const trackSamples =
+            runTiming.activeCycles > 4
+              ? Math.max(baseTrackSamples, Math.max(240, runTiming.activeCycles * 72))
+              : baseTrackSamples;
           completeTrackCache = {
             key,
             rows: completeTeachingTrack(
               (p) => motionAt({ ...opts, phase: p }),
               opts.halfWidthM,
-              lesson.trackAsCreated ? 1536 : 768,
+              trackSamples,
               {
                 visualTrack: true,
                 leadInOut:
@@ -1019,6 +1065,7 @@ function draw() {
               },
             ),
           };
+        }
       } else completeTrackCache = null;
       let visibleTrack = completeTrackCache;
       if (lesson.trackAsCreated && completeTrackCache) {
@@ -1085,6 +1132,7 @@ function draw() {
             suppressLegacyWhenOff: true,
           },
           cameraView: document.body?.dataset?.pocketCameraView || 'orbit',
+          loopDurationSec: runTiming.loopDurationSec,
           zoom: pocketAppMode
             ? pocketCameraZoom(
                 Number($('zoom').value),
@@ -1174,7 +1222,7 @@ function draw() {
   $('speed-side').value = $('speed').value;
   $('speed-value').textContent = $('speed-side-value').textContent = speedText;
   $('scrub').value = String(Math.round(phase * 1000));
-  const seconds = Math.floor(phase * lesson.durationSec);
+  const seconds = Math.floor(phase * runTiming.loopDurationSec);
   $('time').textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
   $('play').textContent = playing ? 'Pause' : 'Play';
   $('play').setAttribute('aria-pressed', String(playing));
@@ -1466,7 +1514,7 @@ function draw() {
     }
     stageScrubberEl._syncPhase({
       phase,
-      durationSec: lesson.durationSec ?? 20,
+      durationSec: runTiming.loopDurationSec,
       phaseInfo: describeLiveTurnPhase({
         boardRollDeg: result?.motion?.target?.boardRollDeg ?? 0,
         activeEdge: result?.activeEdge ?? result?.motion?.target?.edge ?? 'flat',
@@ -1499,11 +1547,12 @@ function frame(now) {
     if (document.body?.dataset) document.body.dataset.rafActive = 'false';
     return;
   }
-  if (last !== null)
+  if (last !== null) {
+    const { loopDurationSec } = resolveActiveRunTiming();
     phase =
-      (phase +
-        (Math.min(0.06, (now - last) / 1000) * Number($('speed').value)) / lesson.durationSec) %
+      (phase + (Math.min(0.06, (now - last) / 1000) * Number($('speed').value)) / loopDurationSec) %
       1;
+  }
   last = now;
   draw();
   raf = requestAnimationFrame(frame);

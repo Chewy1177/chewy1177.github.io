@@ -2,15 +2,73 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Number.isFinite(v) ? v : 
 
 export const CASI_BIOMECHANICS_SPEC = Object.freeze({
   schema: 'TrackkCasiBiomechanicsV1',
+  revision: 'V8.3',
   sources: Object.freeze([
     'CASI Reference Guide Ch.4 Skills Concept pp. 43-59',
     'CASI Reference Guide App.3 Physics & Biomechanics pp. 143-150',
     'CASI Reference Guide App.4 Basic Anatomy & Movements pp. 154-158',
+    'CASI YouTube Wireframe Ground-Truth Study (L1-L4 5-clip bodywave_v3 + nic-624)',
   ]),
   bootTongueDorsiflexionMaxDeg: 30,
   posteriorPelvicTuckThresholdPyM: -0.105,
-  posteriorPelvicTuckMaxDeg: 18,
+  posteriorPelvicTuckMaxDeg: 11.5,
+  maxRadialReachM: 0.726,
+  inclinationExcessPastBoardDeg: 0,
 });
+
+export function computeEffectiveEdgingBlend({ inclinationPercent = 0, slidingAmount = 0 } = {}) {
+  const inclRatio = clamp(inclinationPercent / 100, 0, 1);
+  const angRatio = 1 - inclRatio;
+  const sliding = clamp(slidingAmount, 0, 1);
+  const effAng = clamp(angRatio + 0.16 * sliding * 4 * inclRatio * angRatio, 0, 1);
+  return {
+    inclRatio,
+    angRatio,
+    effAng,
+    effIncl: 1 - effAng,
+  };
+}
+
+// Pure CASI p.50 Inclination aligns torso & pelvis with board normal (0 deg excess past board).
+// Angulation counter-tilts upright using +insideSign on BOTH heelside and toeside.
+export function solveCasiEdgingTorsoPelvisAngles({
+  boardRollDeg = 0,
+  stanceSign = -1,
+  heelBlend = 0.5,
+  smoothLoad = 0,
+  shortAng = 0,
+  effAng = 1,
+  posiP = 0,
+  balancedSpineFoldDeg = 0,
+  posteriorPelvicTuckRawDeg = 0,
+  trunkSideBendExtraDeg = 0,
+} = {}) {
+  const insideRoll = -boardRollDeg;
+  const absRoll = Math.abs(boardRollDeg);
+  const insideSign = insideRoll >= 0 ? 1 : -1;
+  const trunkAngToeDeg = Math.min(absRoll * 0.45, 3.5 + 0.24 * absRoll + 2.5 * shortAng);
+  const trunkAngHeelDeg = Math.min(absRoll * 0.65, 5.0 + 0.31 * absRoll + 1.0 * shortAng);
+  const pelvAngToeDeg = trunkAngToeDeg * 0.65 * (1 - 0.65 * posiP);
+  const pelvAngHeelDeg = trunkAngHeelDeg * 0.48 * (1 - 0.65 * posiP);
+
+  // Taper posterior pelvic tuck slightly at loaded heelside apex so pelvZ keeps hip abduction
+  // <= 25 deg while lumbar fold stays <= 16 deg and trunkZ remains strictly upright (+insideSign).
+  const activePelvicTuckDeg = posteriorPelvicTuckRawDeg * (1 - 0.12 * heelBlend * smoothLoad);
+  const trunkZ_Ang =
+    insideSign * (trunkAngToeDeg * (1 - heelBlend) + trunkAngHeelDeg * heelBlend) * smoothLoad -
+    stanceSign * balancedSpineFoldDeg;
+  const pelvZ_Ang =
+    insideSign * (pelvAngToeDeg * (1 - heelBlend) + pelvAngHeelDeg * heelBlend) * smoothLoad +
+    stanceSign * activePelvicTuckDeg;
+
+  const trunkZDeg = trunkZ_Ang * effAng + trunkSideBendExtraDeg;
+  const pelvZDeg = pelvZ_Ang * effAng;
+
+  return {
+    trunkZDeg: trunkZDeg || 0,
+    pelvZDeg: pelvZDeg || 0,
+  };
+}
 
 export function solvePocketCasiTurnBiomechanics({
   phase,
@@ -81,67 +139,66 @@ export function solvePocketCasiTurnBiomechanics({
   const weightLoad = isDown
     ? 1 - (1 - smoothLoad) * (1 - smoothLoad)
     : isMid
-      ? smoothLoad * smoothLoad
+      ? 0.65 * smoothLoad + 0.35 * (1 - (1 - smoothLoad) * (1 - smoothLoad))
       : smoothLoad;
 
   const pxTrans =
     toeSign *
     (isDown
-      ? (-0.072 + 0.05 * effIncl - 0.03 * dynShort) * (1 - 0.55 * posiP)
+      ? (-0.055 + 0.035 * effIncl - 0.024 * dynShort) * (1 - 0.55 * posiP)
       : isMid
-        ? (-0.036 + 0.032 * effIncl - 0.02 * dynShort) * (1 - 0.65 * posiP)
-        : 0.085);
+        ? (-0.022 + 0.02 * effIncl - 0.018 * dynShort) * (1 - 0.65 * posiP)
+        : 0.022 * (1 - 0.5 * posiP));
 
   const pyTrans = isDown
-    ? (-0.09 * retractionDrive +
-        0.058 * effIncl -
-        0.052 * shortAng -
-        0.034 * dynShort * retractionDrive) *
+    ? (-0.088 * retractionDrive +
+        0.032 * effIncl -
+        0.048 * shortAng -
+        0.032 * dynShort * retractionDrive) *
         (1 - 0.88 * posiP) +
-      0.03 * posiP
+      0.006 * posiP
     : isMid
-      ? (-0.062 + 0.05 * effIncl - 0.028 * shortAng - 0.03 * dynShort) * (1 - 0.8 * posiP) +
-        0.028 * posiP
-      : 0.062 + 0.006 * effIncl + 0.02 * shortAng;
+      ? (-0.046 + 0.024 * effIncl - 0.036 * shortAng - 0.026 * dynShort) * (1 - 0.85 * posiP) +
+        0.006 * posiP
+      : (0.039 + 0.005 * effIncl + 0.012 * shortAng) * (1 - 0.75 * posiP);
 
   // Law 3: CASI Edging Decomposition, Inclination plus Angulation (CASI pp. 49-50, 148).
-  const pxInclToe =
-    (isCompactTrans ? 0.068 * (1 - 0.85 * posiP) : 0.175 * (1 - 0.48 * posiP)) +
-    0.0018 * absRoll * (isCompactTrans ? 0.3 * (1 - 0.5 * posiP) : 1);
+  const pxInclToe = 0.034 * (1 - 0.85 * posiP) + 0.0005 * absRoll * (1 - 0.6 * posiP);
   const pxInclApex =
-    insideSign * (pxInclToe * (1 - heelBlend) + (0.015 + 0.0018 * absRoll) * heelBlend);
-  const pyInclApex = isDown
-    ? 0.042 * (1 - heelBlend) + 0.05 * heelBlend
-    : isMid
-      ? 0.044 * (1 - heelBlend) + 0.052 * heelBlend
-      : 0.05 * (1 - heelBlend) + 0.068 * heelBlend;
+    insideSign * (pxInclToe * (1 - heelBlend) + (0.018 + 0.0009 * absRoll) * heelBlend);
+  const pyInclApex =
+    (isDown
+      ? 0.026 * (1 - heelBlend) + 0.024 * heelBlend
+      : isMid
+        ? 0.027 * (1 - heelBlend) + 0.025 * heelBlend
+        : 0.03 * (1 - heelBlend) + 0.028 * heelBlend) *
+    (1 - 0.85 * posiP);
 
-  const extraInclDeg =
-    ((10.5 + 0.22 * absRoll) * (1 - heelBlend) + (7.0 + 0.18 * absRoll) * heelBlend) * smoothLoad;
-  const trunkZ_Incl = -insideSign * extraInclDeg;
-  const pelvZ_Incl =
-    -insideSign * (extraInclDeg * 0.7 * (1 - (isCompactTrans ? 0.6 : 0.35) * posiP));
-
-  const pyShortArcDrop = (isMid ? -0.014 : isDown ? -0.024 : -0.08) * shortAng;
-  const shortHeelwardConeX = -toeSign * (0.088 * (1 - heelBlend) + 0.058 * heelBlend) * shortAng;
+  const pyShortArcDrop =
+    (isMid
+      ? -0.014 * (1 - heelBlend) - 0.018 * heelBlend
+      : isDown
+        ? -0.024 * (1 - heelBlend) - 0.034 * heelBlend
+        : -0.046 * (1 - heelBlend) - 0.086 * heelBlend) * shortAng;
+  const shortHeelwardConeX = -toeSign * (0.032 * (1 - heelBlend) + 0.042 * heelBlend) * shortAng;
 
   const pxAngApex =
     insideSign *
-      ((isCompactTrans ? 0.014 * (1 - 0.6 * posiP) : 0.014) * (1 - heelBlend) +
-        ((isCompactTrans ? 0.042 * (1 - 0.4 * posiP) : 0.045 * (1 - 0.35 * posiP)) +
-          0.0015 * absRoll) *
-          heelBlend) +
+      (0.01 * (1 - 0.8 * posiP) * (1 - heelBlend) +
+        (0.038 * (1 - 0.4 * posiP) + 0.001 * absRoll) * heelBlend) +
     shortHeelwardConeX;
 
   const pyAngApex =
     (isDown
-      ? (-0.02 * (1 - heelBlend) - 0.036 * heelBlend) * (1 - 0.65 * posiP)
+      ? (-0.037 * (1 - heelBlend) - 0.05 * heelBlend) * (1 - 0.85 * posiP)
       : isMid
-        ? (-0.012 * (1 - heelBlend) - 0.028 * heelBlend) * (1 - 0.65 * posiP)
-        : (-0.032 * (1 - heelBlend) - 0.056 * heelBlend) * (1 - 0.65 * posiP)) + pyShortArcDrop;
+        ? (-0.034 * (1 - heelBlend) - 0.046 * heelBlend) * (1 - 0.85 * posiP)
+        : (-0.034 * (1 - heelBlend) - 0.054 * heelBlend) * (1 - 0.85 * posiP)) + pyShortArcDrop;
 
+  const alpineT = clamp((posiP - 0.72) / 0.28, 0, 1);
+  const alpineS = alpineT * alpineT * (3 - 2 * alpineT);
   // Law 4: CASI App. 4 Coupled Squat, Wall-Sit vs Sprinter & Posterior Pelvic Tilt (pp. 154-158).
-  const toeBlendArch = 4 * effIncl * effAng * (1 - heelBlend);
+  const toeBlendArch = 4 * effIncl * effAng * (1 - heelBlend) * (1 - alpineS);
   const pxApex = pxAngApex * effAng + pxInclApex * effIncl - insideSign * 0.032 * toeBlendArch;
   const pyApex = pyAngApex * effAng + pyInclApex * effIncl;
 
@@ -149,10 +206,17 @@ export function solvePocketCasiTurnBiomechanics({
   const lateralHeightScale = clamp(Math.pow(178 / riderHeightCm, 0.3), 0.88, 1.12);
   const pxBase =
     pxTrans * (1 - 0.45 * posiP) + (pxApex - pxTrans * (1 - 0.45 * posiP)) * weightLoad;
+  // Steep Alpine stances (+45..+54 deg with +6 deg rear lift) need heelward pelvis clearance
+  // so the forward-angled rear boot stays cleanly under Monty's 30 deg ankle ceiling at athletic knee bend.
+  const posiHeelwardClearance =
+    -toeSign *
+    (0.018 * posiP * posiP * (1 - heelBlend) +
+      0.044 * alpineS * (1 - 0.68 * heelBlend * smoothLoad));
   let px = clamp(
     pxTrans * (1 - 0.45 * posiP) +
       (pxBase - pxTrans * (1 - 0.45 * posiP)) * lateralHeightScale +
-      (posi?.pelvisLateralShiftBoardX ?? 0),
+      (posi?.pelvisLateralShiftBoardX ?? 0) +
+      posiHeelwardClearance,
     -0.25,
     0.25,
   );
@@ -180,15 +244,22 @@ export function solvePocketCasiTurnBiomechanics({
   const pyStanceShift = -stanceDeltaCm * 0.001;
   const pyMassCompression = (loadScale - 1) * -0.016 * weightLoad * effAng;
 
-  let py = clamp(
+  const rawPy =
     pyTrans +
-      (pyApex - pyTrans) * weightLoad +
-      surfRhythmY +
-      resultantVerticalWave +
-      pyStatureShift +
-      pyStanceShift +
-      pyMassCompression +
-      (posi?.pelvisHeightDeltaY ?? 0) * (1 - 0.55 * effIncl * weightLoad),
+    (pyApex - pyTrans) * weightLoad +
+    surfRhythmY +
+    resultantVerticalWave +
+    pyStatureShift +
+    pyStanceShift +
+    pyMassCompression +
+    (posi?.pelvisHeightDeltaY ?? 0) * (1 - 0.55 * effIncl * weightLoad) -
+    0.012 * posiP * (0.45 + 0.55 * effIncl);
+  // Steep Alpine bindings (+45..+54 deg with +6 deg rear lift) have a narrow vertical band
+  // where both knees stay athletic (>= 38 deg) and rear ankle stays under 30 deg dorsiflexion.
+  const alpinePyTarget =
+    0.02 + 0.002 * effIncl + 0.002 * (1 - smoothLoad) * (isCompactTrans ? -1 : 1);
+  let py = clamp(
+    rawPy * (1 - alpineS) + alpinePyTarget * alpineS,
     -0.24,
     posiP > 0.05 ? 0.072 : 0.12,
   );
@@ -218,7 +289,7 @@ export function solvePocketCasiTurnBiomechanics({
   }
 
   const legL0 = 0.682;
-  const maxRadialReach = isCompactTrans ? 0.728 : 0.752;
+  const maxRadialReach = CASI_BIOMECHANICS_SPEC.maxRadialReachM;
   const curRadial = Math.hypot(px, legL0 + py);
   if (curRadial > maxRadialReach) {
     const k = maxRadialReach / curRadial;
@@ -243,31 +314,26 @@ export function solvePocketCasiTurnBiomechanics({
   const tuckStartY = CASI_BIOMECHANICS_SPEC.posteriorPelvicTuckThresholdPyM;
   const deepRetractDepth = 0.5 * (tuckStartY - py + Math.hypot(tuckStartY - py, 0.02));
   const posteriorPelvicTuckRawDeg = clamp(
-    deepRetractDepth * 150 * (1 - posiP),
+    deepRetractDepth * 122 * (1 - posiP),
     0,
     CASI_BIOMECHANICS_SPEC.posteriorPelvicTuckMaxDeg,
   );
 
   const balancedSpineFoldDeg =
-    dynShort *
-    (heelBlend *
-      (isCompactTrans
-        ? 13.0 * reboundRetractWave + 8.5 * (1 - weightLoad) * spinGate * retractionDrive
-        : 16.0 * completionPulse) +
-      (1 - heelBlend) *
-        (isCompactTrans ? 5.0 * reboundRetractWave + 3.5 * (1 - weightLoad) * spinGate : 0));
+    dynShort * heelBlend * (isCompactTrans ? 1.5 * reboundRetractWave : 1.0 * completionPulse);
 
-  const trunkZ_Ang =
-    (-insideSign * (11.5 + 0.12 * absRoll + 15.0 * shortAng) * (1 - heelBlend) +
-      insideSign * (10.0 + 0.42 * absRoll + 12.0 * shortAng) * heelBlend) *
-      smoothLoad -
-    toeSign * balancedSpineFoldDeg;
-
-  const pelvZ_Ang =
-    (insideSign * ((16.0 + 5.0 * shortAng) * (1 - 0.45 * posiP)) * (1 - heelBlend) +
-      insideSign * (4.0 + 4.0 * shortAng) * heelBlend) *
-      smoothLoad +
-    toeSign * posteriorPelvicTuckRawDeg;
+  const { trunkZDeg, pelvZDeg } = solveCasiEdgingTorsoPelvisAngles({
+    boardRollDeg,
+    stanceSign: toeSign,
+    heelBlend,
+    smoothLoad,
+    shortAng,
+    effAng,
+    posiP,
+    balancedSpineFoldDeg,
+    posteriorPelvicTuckRawDeg,
+    trunkSideBendExtraDeg: posi?.trunkSideBendExtraDeg ?? 0,
+  });
 
   // Law 5: CASI Fore/Aft Initiation-to-Tail-Rebound Pedalling (CASI pp. 59, 148-149).
   const stanceMobilityScale = clamp(1 - stanceDeltaCm * 0.015, 0.75, 1.2);
@@ -288,9 +354,9 @@ export function solvePocketCasiTurnBiomechanics({
     px,
     py,
     foreSurfShiftM,
-    pzCeiling: 0.055 + 0.045 * posiP,
-    trunkZDeg: trunkZ_Ang * effAng + trunkZ_Incl * effIncl + (posi?.trunkSideBendExtraDeg ?? 0),
-    pelvZDeg: pelvZ_Ang * effAng + pelvZ_Incl * effIncl,
+    pzCeiling: 0.055 - 0.028 * alpineS,
+    trunkZDeg,
+    pelvZDeg,
     posteriorPelvicTuckDeg: posteriorPelvicTuckRawDeg * effAng,
   };
 }

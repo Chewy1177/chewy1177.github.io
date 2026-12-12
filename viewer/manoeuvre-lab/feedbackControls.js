@@ -19,7 +19,11 @@ import {
   findMandatoryTurnById,
   nextPocketSpeed,
 } from './pocketCoachConfig.js';
-import { solvePocketCasiTurnBiomechanics } from './pocketCasiBiomechanics.js';
+import {
+  solveCasiEdgingTorsoPelvisAngles,
+  solvePocketCasiTurnBiomechanics,
+} from './pocketCasiBiomechanics.js';
+import { DEFAULT_SLOPE_SIDE_TURNS, SLOPE_SIDE_TURN_COUNTS } from './pocketSlopeSideCam.js';
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Number.isFinite(v) ? v : 0));
 const parseFinite = (val, fallback) =>
@@ -461,11 +465,6 @@ export function applyKsmAutoTuneToMotion(result, opts = {}, lesson = {}) {
       const pyInclApex = isMid
         ? 0.044 * (1 - heelBlend) + 0.048 * heelBlend
         : 0.05 * (1 - heelBlend) + 0.068 * heelBlend;
-      const extraInclDeg =
-        ((10.5 + 0.22 * absRoll) * (1 - heelBlend) + (7.0 + 0.18 * absRoll) * heelBlend) *
-        smoothLoad;
-      const trunkZ_Incl = -insideSign * extraInclDeg;
-      const pelvZ_Incl = -insideSign * (extraInclDeg * 0.7 * (1 - (isMid ? 0.6 : 0.35) * posiP));
       const pyShortDrop = (isMid ? -0.04 : -0.088) * shortAng;
       const shortHeelwardConeX =
         -toeSign * (0.088 * (1 - heelBlend) + 0.055 * heelBlend) * shortAng;
@@ -481,14 +480,6 @@ export function applyKsmAutoTuneToMotion(result, opts = {}, lesson = {}) {
         (isMid
           ? 0.038 * (1 - heelBlend) + 0.042 * heelBlend
           : (-0.032 * (1 - heelBlend) + -0.056 * heelBlend) * (1 - 0.65 * posiP)) + pyShortDrop;
-      const trunkZ_Ang =
-        (-insideSign * (11.5 + 0.12 * absRoll + 15.0 * shortAng) * (1 - heelBlend) +
-          insideSign * (10.0 + 0.42 * absRoll + 12.0 * shortAng) * heelBlend) *
-        smoothLoad;
-      const pelvZ_Ang =
-        (insideSign * ((16.0 + 5.0 * shortAng) * (1 - 0.45 * posiP)) * (1 - heelBlend) +
-          insideSign * (4.0 + 4.0 * shortAng) * heelBlend) *
-        smoothLoad;
       const toeBlendArch = 4 * inclUse * angUse * (1 - heelBlend);
       const pxApex = pxAngApex * angUse + pxInclApex * inclUse - insideSign * 0.032 * toeBlendArch;
       const pyApex = pyAngApex * angUse + pyInclApex * inclUse;
@@ -552,8 +543,18 @@ export function applyKsmAutoTuneToMotion(result, opts = {}, lesson = {}) {
           knee: 0.78,
         },
       );
-      trunkZDeg = trunkZ_Ang * angUse + trunkZ_Incl * inclUse + (posi?.trunkSideBendExtraDeg ?? 0);
-      pelvZDeg = pelvZ_Ang * angUse + pelvZ_Incl * inclUse;
+      const solvedLegacy = solveCasiEdgingTorsoPelvisAngles({
+        boardRollDeg,
+        stanceSign,
+        heelBlend,
+        smoothLoad,
+        shortAng,
+        effAng: angUse,
+        posiP,
+        trunkSideBendExtraDeg: posi?.trunkSideBendExtraDeg ?? 0,
+      });
+      trunkZDeg = solvedLegacy.trunkZDeg;
+      pelvZDeg = solvedLegacy.pelvZDeg;
     }
     motion.model.pelvisOffset.set(px, py, pz);
     updatedPelvisHeightCm = py * 100;
@@ -1636,6 +1637,7 @@ export function mountPocketKsm3Dial(
     { label: 'Back 45°', view: 'back-angle', el: 35, az: -125 },
     { label: 'Overhead', view: 'overhead', el: 90, az: 0 },
     { label: 'Tail Low', view: 'tail-low', el: 10, az: 180 },
+    { label: 'Slope Side', view: 'slope-side', el: 8, az: -65 },
   ];
   const viewButtons = viewPresets.map((vp) => {
     const btn = make('button', 'pk-transport-btn pk-view-btn', vp.label);
@@ -1646,7 +1648,32 @@ export function mountPocketKsm3Dial(
     return { btn, vp };
   });
 
-  transportStrip.append(cameraEyebrow, viewGroup);
+  let activeSlopeTurns = SLOPE_SIDE_TURN_COUNTS.includes(
+    Number(doc.body?.dataset?.pocketSlopeTurns),
+  )
+    ? Number(doc.body.dataset.pocketSlopeTurns)
+    : DEFAULT_SLOPE_SIDE_TURNS;
+  if (doc.body?.dataset && !doc.body.dataset.pocketSlopeTurns) {
+    doc.body.dataset.pocketSlopeTurns = String(activeSlopeTurns);
+  }
+  const slopeTurnsRow = make('div', 'pk-slope-turns-row');
+  slopeTurnsRow.id = 'pk-slope-turns-row';
+  slopeTurnsRow.hidden = doc.body?.dataset?.pocketCameraView !== 'slope-side';
+  const slopeTurnsEyebrow = make('span', 'pk-strip-eyebrow pk-slope-turns-eyebrow', 'Run Loop');
+  const slopeTurnsBtnsWrap = make('div', 'pk-slope-turns-btns');
+  slopeTurnsBtnsWrap.setAttribute('role', 'group');
+  slopeTurnsBtnsWrap.setAttribute('aria-label', 'Slope Side run loop length');
+  const slopeTurnButtons = SLOPE_SIDE_TURN_COUNTS.map((turns) => {
+    const btn = make('button', 'pk-transport-btn pk-slope-turn-btn', `${turns} Turns`);
+    btn.type = 'button';
+    btn.setAttribute('data-pk-slope-turns', String(turns));
+    btn.setAttribute('aria-pressed', String(turns === activeSlopeTurns));
+    slopeTurnsBtnsWrap.append(btn);
+    return { btn, turns };
+  });
+  slopeTurnsRow.append(slopeTurnsEyebrow, slopeTurnsBtnsWrap);
+
+  transportStrip.append(cameraEyebrow, viewGroup, slopeTurnsRow);
 
   // Interactive Overlay Filter Strip (Tracks · Force Triangle · CoM Trail) + CoM legend tucked underneath
   const overlaySection = make('div', 'pk-overlay-section');
@@ -2149,9 +2176,10 @@ export function mountPocketKsm3Dial(
 
       const curEl = Number(elOrig?.value ?? 25);
       const curAz = Number(azOrig?.value ?? -55);
+      const camViewDs = doc.body?.dataset?.pocketCameraView;
       const activeView =
-        doc.body?.dataset?.pocketCameraView === 'tail-low'
-          ? 'tail-low'
+        camViewDs === 'tail-low' || camViewDs === 'slope-side'
+          ? camViewDs
           : curEl >= 75
             ? 'overhead'
             : curEl <= 18 && Math.abs(curAz) <= 45
@@ -2163,6 +2191,14 @@ export function mountPocketKsm3Dial(
                   : 'angle';
       for (const { btn, vp } of viewButtons) {
         btn.setAttribute('aria-pressed', String(vp.view === activeView));
+      }
+      slopeTurnsRow.hidden = camViewDs !== 'slope-side';
+      const dsSlopeTurns = Number(doc.body?.dataset?.pocketSlopeTurns);
+      if (SLOPE_SIDE_TURN_COUNTS.includes(dsSlopeTurns)) {
+        activeSlopeTurns = dsSlopeTurns;
+      }
+      for (const { btn, turns } of slopeTurnButtons) {
+        btn.setAttribute('aria-pressed', String(turns === activeSlopeTurns));
       }
 
       const rawLook = doc.body?.dataset?.pocketXrayMode;
@@ -2558,11 +2594,13 @@ export function mountPocketKsm3Dial(
       doc.body.dataset.pocketStance = 'regular';
       doc.body.dataset.pocketXrayMode = 'solid';
       doc.body.dataset.pocketCameraView = 'orbit';
+      doc.body.dataset.pocketSlopeTurns = String(DEFAULT_SLOPE_SIDE_TURNS);
       doc.body.dataset.pocketOverlayTracks = 'on';
       doc.body.dataset.pocketOverlayForce = 'on';
       doc.body.dataset.pocketOverlayCom = 'on';
       doc.body.dataset.pocketArmSwing = '100';
     }
+    activeSlopeTurns = DEFAULT_SLOPE_SIDE_TURNS;
     const lockInput = doc.getElementById('pocket-lock');
     if (lockInput?.checked) {
       lockInput.checked = false;
@@ -2723,10 +2761,14 @@ export function mountPocketKsm3Dial(
       if (staticFootCloseBtn?.getAttribute('aria-pressed') === 'true') {
         fireClick(staticFootCloseBtn);
       }
+      const isSpecialCam = vp.view === 'tail-low' || vp.view === 'slope-side';
       if (doc.body?.dataset) {
-        doc.body.dataset.pocketCameraView = vp.view === 'tail-low' ? 'tail-low' : 'orbit';
+        doc.body.dataset.pocketCameraView = isSpecialCam ? vp.view : 'orbit';
+        if (vp.view === 'slope-side' && !doc.body.dataset.pocketSlopeTurns) {
+          doc.body.dataset.pocketSlopeTurns = String(activeSlopeTurns);
+        }
       }
-      if (vp.view !== 'tail-low') {
+      if (!isSpecialCam) {
         const elOrig = doc.getElementById('elevation');
         const azOrig = doc.getElementById('azimuth');
         if (elOrig) {
@@ -2743,6 +2785,23 @@ export function mountPocketKsm3Dial(
       sync();
       syncCallback?.();
     };
+  }
+  const applySlopeTurns = (turns) => {
+    const nextTurns = SLOPE_SIDE_TURN_COUNTS.includes(Number(turns))
+      ? Number(turns)
+      : DEFAULT_SLOPE_SIDE_TURNS;
+    activeSlopeTurns = nextTurns;
+    if (doc.body?.dataset) {
+      doc.body.dataset.pocketSlopeTurns = String(nextTurns);
+    }
+    for (const { btn, turns: t } of slopeTurnButtons) {
+      btn.setAttribute('aria-pressed', String(t === activeSlopeTurns));
+    }
+    sync();
+    syncCallback?.();
+  };
+  for (const { btn, turns } of slopeTurnButtons) {
+    btn.onclick = () => applySlopeTurns(turns);
   }
   const applyLookMode = (nextMode) => {
     lookMode = ['solid', 'xray', 'wireframe'].includes(nextMode) ? nextMode : 'solid';
@@ -2928,8 +2987,9 @@ export function mountPocketKsm3Dial(
   switchCountClickHandler = applySwitchTurnCount;
 
   const toggleCameraQuick = () => {
-    const isTail = doc.body?.dataset?.pocketCameraView === 'tail-low';
-    const nextView = isTail ? 'angle' : 'tail-low';
+    const curCam = doc.body?.dataset?.pocketCameraView;
+    const nextView =
+      curCam === 'tail-low' ? 'slope-side' : curCam === 'slope-side' ? 'angle' : 'tail-low';
     const targetBtn = viewButtons.find((v) => v.vp.view === nextView)?.btn;
     if (targetBtn) targetBtn.onclick?.();
   };
@@ -2953,20 +3013,24 @@ export function mountPocketKsm3Dial(
     const modeLabel = !isSandbox
       ? moveMeta?.move?.title || doc.getElementById('title')?.textContent?.split(' · ')[0] || 'Move'
       : mandatoryMeta?.turn?.shortLabel || presetMeta?.shortLabel || 'Basic';
-    const isTail = doc.body?.dataset?.pocketCameraView === 'tail-low';
+    const camViewDs = doc.body?.dataset?.pocketCameraView;
+    const isTail = camViewDs === 'tail-low';
+    const isSlopeSide = camViewDs === 'slope-side';
     const curEl = Number(doc.getElementById('elevation')?.value ?? 25);
     const curAz = Number(doc.getElementById('azimuth')?.value ?? -55);
     const activeViewKey = isTail
       ? 'tail-low'
-      : curEl >= 75
-        ? 'overhead'
-        : curEl <= 18 && Math.abs(curAz) <= 45
-          ? 'frontside'
-          : curEl <= 18 && Math.abs(Math.abs(curAz) - 180) <= 45
-            ? 'backside'
-            : curAz <= -90 || curAz >= 90
-              ? 'back-angle'
-              : 'angle';
+      : isSlopeSide
+        ? 'slope-side'
+        : curEl >= 75
+          ? 'overhead'
+          : curEl <= 18 && Math.abs(curAz) <= 45
+            ? 'frontside'
+            : curEl <= 18 && Math.abs(Math.abs(curAz) - 180) <= 45
+              ? 'backside'
+              : curAz <= -90 || curAz >= 90
+                ? 'back-angle'
+                : 'angle';
     const activeViewLabel =
       viewPresets.find((vp) => vp.view === activeViewKey)?.label || 'Front 45°';
     const rawSpd = Number(
@@ -2981,6 +3045,8 @@ export function mountPocketKsm3Dial(
     return {
       modeLabel,
       isTailLow: isTail,
+      isSlopeSide,
+      activeViewKey,
       viewLabel: activeViewLabel,
       speedLabel: formatSpeedBadge(rawSpd > 0 ? rawSpd : POCKET_DEFAULT_SPEED),
       isPlaying,

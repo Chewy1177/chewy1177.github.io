@@ -68,7 +68,10 @@ export function mountPocketApp({ document: doc, window: win, onLayout = () => {}
   const quickViewBtn = element('button', 'pk-qp-btn pk-qp-view', 'Basic · Front 45°');
   quickViewBtn.id = 'pk-quick-view';
   quickViewBtn.type = 'button';
-  quickViewBtn.setAttribute('aria-label', 'Toggle camera between Tail Low and Front 45 degrees');
+  quickViewBtn.setAttribute(
+    'aria-label',
+    'Cycle camera between Front 45 degrees, Tail Low, and Slope Side',
+  );
 
   const quickSpeedBtn = element('button', 'pk-qp-btn pk-qp-speed', '1.0×');
   quickSpeedBtn.id = 'pk-quick-speed';
@@ -291,7 +294,10 @@ export function mountPocketApp({ document: doc, window: win, onLayout = () => {}
     quickPlayBtn.textContent = state.isPlaying ? '⏸' : '▶';
     quickPlayBtn.setAttribute('aria-pressed', String(state.isPlaying));
     quickViewBtn.textContent = `${state.modeLabel} · ${state.viewLabel}`;
-    quickViewBtn.setAttribute('aria-pressed', String(state.isTailLow));
+    quickViewBtn.setAttribute(
+      'aria-pressed',
+      String(Boolean(state.isTailLow || state.isSlopeSide)),
+    );
     quickSpeedBtn.textContent = state.speedLabel;
     syncStageHud();
   };
@@ -361,9 +367,13 @@ export function mountPocketApp({ document: doc, window: win, onLayout = () => {}
     }
   }
   function reset() {
-    if (doc.body?.dataset?.pocketCameraView === 'tail-low') {
+    if (
+      doc.body?.dataset?.pocketCameraView === 'tail-low' ||
+      doc.body?.dataset?.pocketCameraView === 'slope-side'
+    ) {
       doc.body.dataset.pocketCameraView = 'orbit';
       doc.getElementById('pocket-ksm-3dial')?._pkController?.sync?.();
+      quickPill._syncQuickPill?.();
     }
     for (const id of cameraIds) value(id, home[id]);
   }
@@ -479,8 +489,9 @@ export function mountPocketApp({ document: doc, window: win, onLayout = () => {}
         if (curSpan > 4) pinch = { span: curSpan, zoom: live.zoom };
       }
     } else if (!tap) {
-      if (doc.body?.dataset?.pocketCameraView === 'tail-low') {
-        // Seed orbit angles + FOV-matched zoom from the live Tail Low pose once past tap threshold (>8 px).
+      const curSpecialCam = doc.body?.dataset?.pocketCameraView;
+      if (curSpecialCam === 'tail-low' || curSpecialCam === 'slope-side') {
+        // Seed orbit angles + FOV-matched zoom from the live Tail Low / Slope Side pose once past tap threshold (>8 px).
         const seedAz = Number(scene?.dataset?.tailCamOrbitAz);
         const seedEl = Number(scene?.dataset?.tailCamOrbitEl);
         const seedZoom = Number(scene?.dataset?.tailCamOrbitZoom);
@@ -495,6 +506,7 @@ export function mountPocketApp({ document: doc, window: win, onLayout = () => {}
         }
         doc.body.dataset.pocketCameraView = 'orbit';
         doc.getElementById('pocket-ksm-3dial')?._pkController?.sync?.();
+        quickPill._syncQuickPill?.();
       }
       const az = live.azimuth + (event.clientX - old.x) * 0.35;
       value('azimuth', ((((az + 180) % 360) + 360) % 360) - 180);

@@ -1060,6 +1060,7 @@ export function createPocketV63Overlay(THREE, scene, environment) {
 
     const writeTube = (tube, radiusMul, useColor) => {
       let vi = 0;
+      const maxVerts = tube.pos.length / 3;
       const tVec = new THREE.Vector3();
       const nVec = new THREE.Vector3();
       const bVec = new THREE.Vector3();
@@ -1090,6 +1091,7 @@ export function createPocketV63Overlay(THREE, scene, environment) {
             .addScaledVector(bVec, ringSin[s] * radius);
         }
         if (i > 0) {
+          if (vi + TUBE_SIDES * 6 > maxVerts) break;
           for (let s = 0; s < TUBE_SIDES; s++) {
             const sNext = (s + 1) % TUBE_SIDES;
             const a = prevRing[s];

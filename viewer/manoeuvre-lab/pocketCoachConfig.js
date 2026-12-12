@@ -1,11 +1,11 @@
 // Coach Mode presets, clean Level 1-4 mandatory turns, speed stops, and live turn-phase helpers
-// for Trackk KSM Simulator V8.2.
+// for Trackk KSM Simulator V8.3.
 
 export const POCKET_KNIFE_VERSION = Object.freeze({
-  version: '2.15.0',
-  engine: 'V8.2',
-  buildNumber: 17,
-  label: 'KSM Simulator v2.15.0 · Build #17 · KSM V8.2',
+  version: '2.16.0',
+  engine: 'V8.3',
+  buildNumber: 18,
+  label: 'KSM Simulator v2.16.0 · Build #18 · KSM V8.3',
 });
 
 export const POCKET_OUTFIT_PRESETS = Object.freeze([

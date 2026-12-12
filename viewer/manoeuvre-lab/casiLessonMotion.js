@@ -198,10 +198,10 @@ export function casiLessonMotion(values = {}, extensions = {}) {
     family === 'pendulum' && variant === 'diagonal' && values.oneFootRear === true;
   const stance = !oneFootRear && values.stance === 'goofy' ? 'goofy' : 'regular';
   const edge = !oneFootRear && values.edge === 'toe' ? 'toe' : 'heel';
+  const maxCycles =
+    values.allowExtendedRunCycles === true ? 16 : variant === 'power-pendulum' ? 8 : 6;
   const cycles =
-    variant === 'fore-aft-blocks'
-      ? 10
-      : Math.round(bounded(values.cycles, 1, variant === 'power-pendulum' ? 8 : 6, 4));
+    variant === 'fore-aft-blocks' ? 10 : Math.round(bounded(values.cycles, 1, maxCycles, 4));
   const envelope = Math.sin(Math.PI * phase) ** 2;
   const edgeAmplitudeDeg = bounded(values.edgeAmplitudeDeg, 0, 40, 20) * Math.min(amplitude, 1);
   const common = { stance, halfWidthM: values.halfWidthM, edgeAmplitudeDeg };
