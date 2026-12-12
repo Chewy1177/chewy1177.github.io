@@ -1138,6 +1138,48 @@ export function casiLessonMotion(values = {}, extensions = {}) {
     };
     result.headingRad = pathHeading + steeringRad + Math.PI * switchBlend;
     result.travelDirection = closedPath?.direction ?? unit(distance, dz);
+    if (values.pocketLookAhead === true) {
+      const sampleTravelDirectionAt = (samplePhase) => {
+        const p = ((samplePhase % 1) + 1) % 1;
+        if (constantTravel) {
+          return closedTurnPath(
+            p,
+            activeCycles,
+            distance,
+            widthBase,
+            traverseSec / arcSec,
+            progressive,
+          ).direction;
+        }
+        const paceP = p + (variable ? (0.16 * Math.sin(2 * Math.PI * p)) / (2 * Math.PI) : 0);
+        const thetaP = 2 * Math.PI * activeCycles * paceP;
+        const widthP = widthBase * (variable ? 1 + 0.35 * Math.sin(2 * Math.PI * p) : 1);
+        const widthDerivP = variable
+          ? widthBase * 0.35 * 2 * Math.PI * Math.cos(2 * Math.PI * p)
+          : 0;
+        const thetaDerivP =
+          2 * Math.PI * activeCycles * (variable ? 1 + 0.16 * Math.cos(2 * Math.PI * p) : 1);
+        const dzP = widthDerivP * Math.sin(thetaP) + widthP * thetaDerivP * Math.cos(thetaP);
+        return unit(distance, dzP);
+      };
+      const curDir = result.travelDirection;
+      const aheadDir = sampleTravelDirectionAt(phase + 0.34 / (2 * activeCycles));
+      const rawLookAheadRad = Math.atan2(
+        curDir.z * aheadDir.x - curDir.x * aheadDir.z,
+        curDir.x * aheadDir.x + curDir.z * aheadDir.z,
+      );
+      const rawLookAheadDeg = THREE.MathUtils.radToDeg(rawLookAheadRad) * spinFlatGate;
+      const lookAheadYawDeg = 22 * Math.tanh(rawLookAheadDeg / 22);
+      const laRad = rad(lookAheadYawDeg);
+      const cosLa = Math.cos(laRad);
+      const sinLa = Math.sin(laRad);
+      result.lookDirection = {
+        x: curDir.x * cosLa + curDir.z * sinLa,
+        y: 0,
+        z: -curDir.x * sinLa + curDir.z * cosLa,
+      };
+      result.motion.target.lookAheadYawDeg = Number(lookAheadYawDeg.toFixed(3));
+    }
     result.motion.target.pathHeadingDeg = THREE.MathUtils.radToDeg(pathHeading);
     result.motion.target.boardPathYawDifferenceDeg =
       THREE.MathUtils.radToDeg(steeringRad) + 180 * switchBlend;
@@ -1717,6 +1759,7 @@ export function pocketKnifeMotion(values = {}) {
     return casiLessonMotion({
       ...values,
       progressiveTurnPacing: values.family === 'linked',
+      pocketLookAhead: values.family === 'linked',
       turnStyle: percent === 100 ? 'carve' : values.turnStyle === 'blend' ? 'blend' : 'sliding',
       slidingAmount: 1 - percent / 100,
     });

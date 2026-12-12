@@ -813,13 +813,13 @@ function draw() {
   const showAbstract = !lesson.studioUrl && !lesson.pending;
   $('teaching-pair').classList.toggle('has-abstract-view', showAbstract);
   if (!showAbstract) abstractView.update(null);
-  const portTag = location.port || '5180';
+  const portTag = location.port || (location.protocol === 'https:' ? 'HTTPS' : '5180');
   const eyebrow = document.querySelector('header .eyebrow');
   if (eyebrow)
     eyebrow.textContent = `${portTag} · MANOEUVRE LAB · FEEDBACK ANIMATIONS · ${tabStamp}`;
   $('title').textContent = `${lesson.title} · ${tabStamp}`;
   document.title = pocketAppMode
-    ? `${portTag} · Pocket Knife PWA · ${tabStamp}`
+    ? `${portTag} · KSM Simulator · ${tabStamp}`
     : lesson.pocketKnife
       ? `${portTag} · Pocket Knife · ${tabStamp}`
       : `${portTag} · ${lesson.catalogueLabel ? lesson.catalogueLabel + ' ' : ''}${lesson.title} · ${tabStamp}`;
@@ -1878,7 +1878,8 @@ if (pocketAppMode) {
     selectLesson(id);
   });
   draw();
-  document.title = `${location.port || '5180'} · Pocket Knife PWA · ${tabStamp}`;
+  const initPortTag = location.port || (location.protocol === 'https:' ? 'HTTPS' : '5180');
+  document.title = `${initPortTag} · KSM Simulator · ${tabStamp}`;
   window.addEventListener('pagehide', (event) => {
     if (!event.persisted) pocketApp.dispose();
   });

@@ -2,7 +2,7 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Number.isFinite(v) ? v : 
 
 export const CASI_BIOMECHANICS_SPEC = Object.freeze({
   schema: 'TrackkCasiBiomechanicsV1',
-  revision: 'V8.3',
+  revision: 'V8.4',
   sources: Object.freeze([
     'CASI Reference Guide Ch.4 Skills Concept pp. 43-59',
     'CASI Reference Guide App.3 Physics & Biomechanics pp. 143-150',
@@ -57,16 +57,21 @@ export function solveCasiEdgingTorsoPelvisAngles({
   const trunkZ_Ang =
     insideSign * (trunkAngToeDeg * (1 - heelBlend) + trunkAngHeelDeg * heelBlend) * smoothLoad -
     stanceSign * balancedSpineFoldDeg;
-  const pelvZ_Ang =
-    insideSign * (pelvAngToeDeg * (1 - heelBlend) + pelvAngHeelDeg * heelBlend) * smoothLoad +
-    stanceSign * activePelvicTuckDeg;
+  const pelvZEdgingDeg =
+    insideSign *
+      (pelvAngToeDeg * (1 - heelBlend) + pelvAngHeelDeg * heelBlend) *
+      smoothLoad *
+      effAng || 0;
+  const pelvSagittalTuckDeg = stanceSign * activePelvicTuckDeg * effAng || 0;
 
   const trunkZDeg = trunkZ_Ang * effAng + trunkSideBendExtraDeg;
-  const pelvZDeg = pelvZ_Ang * effAng;
+  const pelvZDeg = pelvZEdgingDeg + pelvSagittalTuckDeg;
 
   return {
     trunkZDeg: trunkZDeg || 0,
     pelvZDeg: pelvZDeg || 0,
+    pelvZEdgingDeg,
+    pelvSagittalTuckDeg,
   };
 }
 
@@ -274,6 +279,52 @@ export function solvePocketCasiTurnBiomechanics({
     0.25,
   );
 
+  const quintic01 = (x) => {
+    const u = clamp(x, 0, 1);
+    return u * u * u * (u * (u * 6 - 15) + 10);
+  };
+  const pedalWave = (Math.sin(twoTheta) * turnSin2) / 0.649519052838329;
+  const retractDepthFade = quintic01((py + 0.096) / 0.055);
+  const alpinePedalFade = Math.pow(clamp(1 - 1.15 * posiP, 0, 1), 1.5) * (1 - alpineS);
+  const heelPedalTaper = 1 - 0.44 * heelBlend;
+  const pedalModeGain = (isCompactTrans ? 1.1 : 0.78) * heelPedalTaper;
+  const phiRawDeg =
+    travelSign *
+    pedalWave *
+    (4.08 + 2.58 * shortness) *
+    (0.35 + 0.65 * effAng) *
+    pedalModeGain *
+    retractDepthFade *
+    alpinePedalFade *
+    clamp(amplitude, 0, 1.25);
+  const phiMaxDeg = 5.55;
+  const pelvisCoronalDeg = phiMaxDeg * Math.tanh(phiRawDeg / phiMaxDeg);
+  const casiForeAftPedalM =
+    0.013 *
+    travelSign *
+    pedalWave *
+    (0.35 + 0.65 * effAng) *
+    (0.45 + 0.55 * shortness) *
+    pedalModeGain *
+    retractDepthFade *
+    alpinePedalFade;
+
+  // Smooth C-infinity toeside boot-tongue relief proportional to pedalWave^2 (zero derivative corners at apex or transition).
+  const pedalSq = pedalWave * pedalWave;
+  px = clamp(
+    px -
+      toeSign *
+        (1 - heelBlend) *
+        0.02 *
+        pedalSq *
+        (0.35 + 0.65 * effAng) *
+        (isDown ? 1.22 : isMid ? 1.05 : 0.8) *
+        retractDepthFade *
+        alpinePedalFade,
+    -0.25,
+    0.25,
+  );
+
   const compactConeFade = clamp((0.5 - posiP) / 0.12, 0, 1);
   const coneActive = isCompactTrans ? compactConeFade : clamp(shortAng / 0.18, 0, 1);
   if (coneActive > 1e-4) {
@@ -322,30 +373,23 @@ export function solvePocketCasiTurnBiomechanics({
   const balancedSpineFoldDeg =
     dynShort * heelBlend * (isCompactTrans ? 1.5 * reboundRetractWave : 1.0 * completionPulse);
 
-  const { trunkZDeg, pelvZDeg } = solveCasiEdgingTorsoPelvisAngles({
-    boardRollDeg,
-    stanceSign: toeSign,
-    heelBlend,
-    smoothLoad,
-    shortAng,
-    effAng,
-    posiP,
-    balancedSpineFoldDeg,
-    posteriorPelvicTuckRawDeg,
-    trunkSideBendExtraDeg: posi?.trunkSideBendExtraDeg ?? 0,
-  });
+  const { trunkZDeg, pelvZDeg, pelvZEdgingDeg, pelvSagittalTuckDeg } =
+    solveCasiEdgingTorsoPelvisAngles({
+      boardRollDeg,
+      stanceSign: toeSign,
+      heelBlend,
+      smoothLoad,
+      shortAng,
+      effAng,
+      posiP,
+      balancedSpineFoldDeg,
+      posteriorPelvicTuckRawDeg,
+      trunkSideBendExtraDeg: (posi?.trunkSideBendExtraDeg ?? 0) * (1 - 0.12 * shortness),
+    });
 
-  // Law 5: CASI Fore/Aft Initiation-to-Tail-Rebound Pedalling (CASI pp. 59, 148-149).
+  // Law 5: CASI Fore/Aft Initiation-to-Tail-Rebound Pedalling + Coronal Hip Drop (CASI pp. 59, 148-149).
   const stanceMobilityScale = clamp(1 - stanceDeltaCm * 0.015, 0.75, 1.2);
   const boardSurfScale = Math.pow(boardLengthCm / 155, 0.35);
-  const casiForeAftPedalM =
-    0.01 *
-    travelSign *
-    Math.sin(twoTheta) *
-    turnSin2 *
-    effAng *
-    (0.4 + 0.6 * shortness) *
-    (1 - 0.5 * posiP);
   const foreSurfShiftM =
     ((cyclicForeAftDeg - foreAftNeutralDeg) / 2.4) * 0.012 * stanceMobilityScale * boardSurfScale +
     casiForeAftPedalM;
@@ -357,6 +401,11 @@ export function solvePocketCasiTurnBiomechanics({
     pzCeiling: 0.055 - 0.028 * alpineS,
     trunkZDeg,
     pelvZDeg,
+    pelvZEdgingDeg,
+    pelvSagittalTuckDeg,
+    pelvisCoronalDeg,
+    pedalWave,
+    completionPulse,
     posteriorPelvicTuckDeg: posteriorPelvicTuckRawDeg * effAng,
   };
 }

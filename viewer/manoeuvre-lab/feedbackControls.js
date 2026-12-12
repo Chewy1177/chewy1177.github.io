@@ -402,6 +402,10 @@ export function applyKsmAutoTuneToMotion(result, opts = {}, lesson = {}) {
     let pz = 0;
     let trunkZDeg = 0;
     let pelvZDeg = 0;
+    let pelvZEdgingDeg = 0;
+    let pelvSagittalTuckDeg = 0;
+    let pelvisCoronalDeg = 0;
+    let bioCompletionPulse = 0;
 
     if (isPocketLesson) {
       const switchTravelSign = Number.isFinite(target.switchBlend)
@@ -445,6 +449,10 @@ export function applyKsmAutoTuneToMotion(result, opts = {}, lesson = {}) {
       );
       trunkZDeg = bio.trunkZDeg;
       pelvZDeg = bio.pelvZDeg;
+      pelvZEdgingDeg = bio.pelvZEdgingDeg ?? pelvZDeg;
+      pelvSagittalTuckDeg = bio.pelvSagittalTuckDeg ?? 0;
+      pelvisCoronalDeg = bio.pelvisCoronalDeg ?? 0;
+      bioCompletionPulse = bio.completionPulse ?? 0;
     } else {
       const toeSign = stanceSign;
       const insideRoll = -boardRollDeg;
@@ -555,26 +563,80 @@ export function applyKsmAutoTuneToMotion(result, opts = {}, lesson = {}) {
       });
       trunkZDeg = solvedLegacy.trunkZDeg;
       pelvZDeg = solvedLegacy.pelvZDeg;
+      pelvZEdgingDeg = solvedLegacy.pelvZDeg;
+      pelvSagittalTuckDeg = 0;
+      pelvisCoronalDeg = 0;
+      bioCompletionPulse = 0;
     }
     motion.model.pelvisOffset.set(px, py, pz);
     updatedPelvisHeightCm = py * 100;
 
-    // World-turn-direction signed cue (identical for Regular & Goofy: +1 left turn, -1 right turn)
+    const travelSign = Number.isFinite(target.switchBlend)
+      ? 1 - 2 * target.switchBlend
+      : target.inSwitchHalf
+        ? -1
+        : 1;
+    const lookAheadYawDeg =
+      isPocketLesson && Number.isFinite(target.lookAheadYawDeg) ? target.lookAheadYawDeg : 0;
+    // World-turn-direction signed cue (+1 left turn, -1 right turn; switch-consistent in Pocket Knife)
     const turnSignSmooth = Math.tanh(-boardRollDeg / 6.0);
-    // Corridor-aware knee steering + Posi-Posi rear-knee-behind-front-knee-pit tuck
+    const worldTurnSmooth = isPocketLesson ? travelSign * turnSignSmooth : turnSignSmooth;
+    const deepSquatSteerFade =
+      quinticSmooth(clamp((py + 0.115) / 0.065, 0, 1)) * (1 - 0.55 * posiP);
+    // Corridor-aware sequential knee steering + Posi-Posi rear-knee-behind-front-knee-pit tuck
     if (motion.model.kneePoleYawDeg == null && motion.model.kneePoleYawBySide == null) {
-      const corridorM = clamp(parseFinite(opts.corridorWidthM, 6.5), 2, 18);
-      const agilityGain = clamp((13 - corridorM) / 9.5, 0.28, 1.0);
-      const steerYawDeg = 7.0 * agilityGain * turnSignSmooth * (0.4 + 0.6 * angUse);
-      if (posi?.kneePoleYawBySide) {
+      const corridorSteerM = clamp(parseFinite(opts.corridorWidthM, 6.5), 2, 18);
+      const agilityGain = clamp((13 - corridorSteerM) / 9.5, 0.28, 1.0);
+      if (isPocketLesson) {
+        const baseSteerScale = 7.0 * agilityGain * (0.4 + 0.6 * angUse) * (1 - 0.5 * posiP);
+        const lookNorm = Math.tanh(lookAheadYawDeg / 14.0);
+        const leadSteerDeg =
+          baseSteerScale * (0.55 * worldTurnSmooth + 0.45 * lookNorm * deepSquatSteerFade);
+        const tailSweepDeg =
+          2.6 *
+          shortness *
+          slidingAmt *
+          bioCompletionPulse *
+          worldTurnSmooth *
+          (1 - posiP) *
+          deepSquatSteerFade;
+        const rearSteerDeg = baseSteerScale * 0.82 * worldTurnSmooth + tailSweepDeg;
+        const leftLeadWeight = clamp(0.5 * (1 - stanceSign * travelSign), 0, 1);
+        const leftSteer = clamp(
+          (posi?.kneePoleYawBySide?.Left ?? 0) +
+            leftLeadWeight * leadSteerDeg +
+            (1 - leftLeadWeight) * rearSteerDeg,
+          -14,
+          14,
+        );
+        const rightSteer = clamp(
+          (posi?.kneePoleYawBySide?.Right ?? 0) +
+            (1 - leftLeadWeight) * leadSteerDeg +
+            leftLeadWeight * rearSteerDeg,
+          -14,
+          14,
+        );
         motion.model.kneePoleYawBySide = {
-          Left: Number((posi.kneePoleYawBySide.Left + steerYawDeg * (1 - 0.5 * posiP)).toFixed(2)),
-          Right: Number(
-            (posi.kneePoleYawBySide.Right + steerYawDeg * (1 - 0.5 * posiP)).toFixed(2),
-          ),
+          Left: Number(leftSteer.toFixed(2)),
+          Right: Number(rightSteer.toFixed(2)),
         };
+        if (!posi?.kneePoleYawBySide) {
+          motion.model.kneePoleYawDeg = Number((0.5 * (leftSteer + rightSteer)).toFixed(2));
+        }
       } else {
-        motion.model.kneePoleYawDeg = Number(steerYawDeg.toFixed(2));
+        const steerYawDeg = 7.0 * agilityGain * turnSignSmooth * (0.4 + 0.6 * angUse);
+        if (posi?.kneePoleYawBySide) {
+          motion.model.kneePoleYawBySide = {
+            Left: Number(
+              (posi.kneePoleYawBySide.Left + steerYawDeg * (1 - 0.5 * posiP)).toFixed(2),
+            ),
+            Right: Number(
+              (posi.kneePoleYawBySide.Right + steerYawDeg * (1 - 0.5 * posiP)).toFixed(2),
+            ),
+          };
+        } else {
+          motion.model.kneePoleYawDeg = Number(steerYawDeg.toFixed(2));
+        }
       }
     }
     if (!Number.isFinite(target.armPulse) || target.armPulse === 0) {
@@ -596,31 +658,63 @@ export function applyKsmAutoTuneToMotion(result, opts = {}, lesson = {}) {
         0,
         60,
       );
-      const travelSign = Number.isFinite(target.switchBlend)
-        ? 1 - 2 * target.switchBlend
-        : target.inSwitchHalf
-          ? -1
-          : 1;
       const effOpenDeg =
         target.openingSource === 'pocket-open-posture'
           ? Math.max(0, openDeg - 15) * travelSign
           : openDeg;
       const pelvOpenDeg = -stanceSign * effOpenDeg * 0.22 * (1 - posiP);
-      const pelvAnticipationDeg = turnSignSmooth * 3.2 * (0.45 + 0.55 * angUse) * (1 - 0.4 * posiP);
+      const pelvAnticipationDeg = isPocketLesson
+        ? (worldTurnSmooth * 2.4 * (0.45 + 0.55 * angUse) +
+            0.12 * lookAheadYawDeg * deepSquatSteerFade) *
+          (1 - 0.4 * posiP)
+        : turnSignSmooth * 3.2 * (0.45 + 0.55 * angUse) * (1 - 0.4 * posiP);
       const pelvYawDeg = pelvOpenDeg + pelvAnticipationDeg + (posi?.pelvisYawBoardDeg ?? 0);
       const pelvYawRad = (pelvYawDeg * Math.PI) / 180;
-      const halfPitch = ((stanceSign * cyclicForeAftDeg * 0.14 * angUse * Math.PI) / 180) * 0.5;
+      const chestCoronalDeg = isPocketLesson
+        ? travelSign * (cyclicForeAftDeg - KSM_AUTOTUNE_SPEC.foreAftNeutralDeg) * 0.14 * angUse +
+          0.35 * pelvisCoronalDeg
+        : stanceSign * cyclicForeAftDeg * 0.14 * angUse;
+      const halfPitch = ((chestCoronalDeg * Math.PI) / 180) * 0.5;
       const posiChestYawRad = ((posi?.chestExtraYawBoardDeg ?? 0) * Math.PI) / 180;
+      const lookAheadChestRad = isPocketLesson
+        ? (0.35 * lookAheadYawDeg * (1 - 0.35 * posiP) * Math.PI) / 180
+        : 0;
       const halfYaw =
-        (yawDeltaRad * (0.35 * angUse + 0.15 * inclUse) * (1 - 0.5 * posiP) + posiChestYawRad) *
+        (yawDeltaRad * (0.35 * angUse + 0.15 * inclUse) * (1 - 0.5 * posiP) +
+          lookAheadChestRad +
+          posiChestYawRad) *
         0.5;
       const qRoll = new Ctor(0, 0, Math.sin(trunkZRad * 0.5), Math.cos(trunkZRad * 0.5));
       const qPitch = new Ctor(Math.sin(halfPitch), 0, 0, Math.cos(halfPitch));
       const qYaw = new Ctor(0, Math.sin(halfYaw), 0, Math.cos(halfYaw));
       motion.pose.copy(qYawOrig).multiply(qYaw).premultiply(qPitch).premultiply(qRoll);
-      const qPelvZ = new Ctor(0, 0, Math.sin(pelvZRad * 0.5), Math.cos(pelvZRad * 0.5));
       const qPelvY = new Ctor(0, Math.sin(pelvYawRad * 0.5), 0, Math.cos(pelvYawRad * 0.5));
-      motion.model.pelvisQuaternion.copy(qPelvZ).multiply(qPelvY);
+      if (isPocketLesson) {
+        const pelvCoronalRad = (pelvisCoronalDeg * Math.PI) / 180;
+        const pelvZEdgingRad = (pelvZEdgingDeg * Math.PI) / 180;
+        const pelvTuckRad = (pelvSagittalTuckDeg * Math.PI) / 180;
+        const qPelvX = new Ctor(
+          Math.sin(pelvCoronalRad * 0.5),
+          0,
+          0,
+          Math.cos(pelvCoronalRad * 0.5),
+        );
+        const qPelvZ = new Ctor(
+          0,
+          0,
+          Math.sin(pelvZEdgingRad * 0.5),
+          Math.cos(pelvZEdgingRad * 0.5),
+        );
+        const qPelvTuck = new Ctor(0, 0, Math.sin(pelvTuckRad * 0.5), Math.cos(pelvTuckRad * 0.5));
+        motion.model.pelvisQuaternion
+          .copy(qPelvX)
+          .multiply(qPelvZ)
+          .multiply(qPelvY)
+          .multiply(qPelvTuck);
+      } else {
+        const qPelvZ = new Ctor(0, 0, Math.sin(pelvZRad * 0.5), Math.cos(pelvZRad * 0.5));
+        motion.model.pelvisQuaternion.copy(qPelvZ).multiply(qPelvY);
+      }
     }
 
     // Clear legacy heelUpright source so fitFeedbackBodyToRig does not re-shrink pelvisOffset
@@ -1089,10 +1183,10 @@ export function mountPocketKsm3Dial(
   root.id = 'pocket-ksm-3dial';
   root.setAttribute('aria-label', '3-Dial KSM Pocket Knife Controller');
 
-  // Clean Single-Row Top Header (Pocket Knife title + Reset)
+  // Clean Single-Row Top Header (KSM Simulator title + Reset)
   const headerRow = make('div', 'pk-3dial-header');
   const brandWrap = make('div', 'pk-3dial-brand');
-  const titleBadge = make('span', 'pk-3dial-title', 'Pocket Knife');
+  const titleBadge = make('span', 'pk-3dial-title', 'KSM Simulator');
   titleBadge.id = 'pk-3dial-title';
   const basicResetBtn = make('button', 'pk-basic-reset-btn', '↺ Reset');
   basicResetBtn.id = 'pk-basic-turns-reset';
@@ -1821,7 +1915,7 @@ export function mountPocketKsm3Dial(
   const installStatus = make(
     'p',
     'pk-install-status',
-    'Tap above to add Pocket Knife to your Home Screen',
+    'Tap above to add KSM Simulator to your Home Screen',
   );
   installStatus.id = 'pocket-install-status';
   installStatus.setAttribute('role', 'status');
@@ -2986,10 +3080,20 @@ export function mountPocketKsm3Dial(
   };
   switchCountClickHandler = applySwitchTurnCount;
 
+  const QUICK_VIEW_CYCLE_ORDER = Object.freeze([
+    'angle',
+    'tail-low',
+    'slope-side',
+    'frontside',
+    'backside',
+    'back-angle',
+    'overhead',
+  ]);
   const toggleCameraQuick = () => {
-    const curCam = doc.body?.dataset?.pocketCameraView;
+    const { activeViewKey } = getQuickPillState();
+    const idx = QUICK_VIEW_CYCLE_ORDER.indexOf(activeViewKey);
     const nextView =
-      curCam === 'tail-low' ? 'slope-side' : curCam === 'slope-side' ? 'angle' : 'tail-low';
+      QUICK_VIEW_CYCLE_ORDER[(idx >= 0 ? idx + 1 : 1) % QUICK_VIEW_CYCLE_ORDER.length];
     const targetBtn = viewButtons.find((v) => v.vp.view === nextView)?.btn;
     if (targetBtn) targetBtn.onclick?.();
   };
