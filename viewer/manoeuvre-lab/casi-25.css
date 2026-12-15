@@ -1401,6 +1401,7 @@ input[type='range']::-moz-range-thumb {
 }
 #corridor-width,
 #pk-dial-width,
+#pk-dial-weight-amount,
 #dolphin-height {
   --track-fill: linear-gradient(90deg, rgba(168, 85, 247, 0.35) 0%, rgba(192, 132, 252, 0.92) 100%);
   --thumb-color: var(--gauge-purple);

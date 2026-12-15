@@ -774,6 +774,18 @@ export function createTraverseScene(container, extensions = {}) {
       );
       const isToe = (result.activeEdge ?? example.target.edge) === 'toe';
       const toeFactor = (isToe ? 1 : -1) * absRollNorm;
+      const inclPct = Number.isFinite(opts.inclinationPercent)
+        ? opts.inclinationPercent
+        : Number.isFinite(example.target.inclinationPercent)
+          ? example.target.inclinationPercent
+          : 50;
+      const q01 = (x) => {
+        const u = THREE.MathUtils.clamp(x, 0, 1);
+        return u * u * u * (u * (u * 6 - 15) + 10);
+      };
+      const euroReach =
+        q01((Math.abs(Number(example.target.boardRollDeg) || 0) - 38) / 27) *
+        q01((inclPct - 60) / 40);
       const transSwing = Math.sin(theta) * 0.35 + Math.cos(theta) * 0.65;
       // Relaxed closer-in arm carriage (replacing wide 15-20 deg spread) with smooth
       // reciprocal swivel that opens into racy wide/carved turns and blends across 180° spins.
@@ -785,12 +797,15 @@ export function createTraverseScene(container, extensions = {}) {
       const buildAxesForLead = (leadLeft) => {
         const sign = leadLeft ? 1 : -1;
         const lead = {
-          x: -7 - (5 + 6 * racyOpen + 5 * transSwing) * armScale,
+          x: -7 - (5 + 6 * racyOpen + 5 * transSwing) * armScale - 16 * euroReach,
           y: sign * (4 + 12 * racyOpen + 5 * Math.max(0, -toeFactor)) * armScale,
-          z: leadLeft ? spread : -spread,
+          z: (leadLeft ? spread : -spread) + (leadLeft ? 6 : -6) * euroReach,
         };
         const trail = {
-          x: -8 - (6 + 11 * racyOpen * Math.max(0, toeFactor) - 5 * transSwing) * armScale,
+          x:
+            -8 -
+            (6 + 11 * racyOpen * Math.max(0, toeFactor) - 5 * transSwing) * armScale -
+            12 * euroReach * Math.max(0, toeFactor),
           y:
             sign *
             ((4 + 15 * racyOpen) * Math.max(0, toeFactor) -

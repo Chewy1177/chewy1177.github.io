@@ -191,9 +191,11 @@ export function casiLessonMotion(values = {}, extensions = {}) {
       ? 2.5
       : downUnweighting
         ? 3
-        : family === 'linked' && variant === 'short' && values.exaggerateUnweighting === true
-          ? 2
-          : 1.4;
+        : values.pocketKnife === true || values.pocketToeEdgeBonus === true
+          ? 2.2
+          : family === 'linked' && variant === 'short' && values.exaggerateUnweighting === true
+            ? 2
+            : 1.4;
   const amplitude = bounded(values.amplitude, 0, amplitudeLimit, 1);
   const oneFootRear =
     family === 'pendulum' && variant === 'diagonal' && values.oneFootRear === true;
@@ -204,8 +206,15 @@ export function casiLessonMotion(values = {}, extensions = {}) {
   const cycles =
     variant === 'fore-aft-blocks' ? 10 : Math.round(bounded(values.cycles, 1, maxCycles, 4));
   const envelope = Math.sin(Math.PI * phase) ** 2;
-  const edgeAmplitudeDeg = bounded(values.edgeAmplitudeDeg, 0, 40, 20) * Math.min(amplitude, 1);
-  const common = { stance, halfWidthM: values.halfWidthM, edgeAmplitudeDeg };
+  const maxEdgeDeg = values.pocketKnife === true || values.pocketToeEdgeBonus === true ? 68 : 40;
+  const edgeAmplitudeDeg =
+    bounded(values.edgeAmplitudeDeg, 0, maxEdgeDeg, 20) * Math.min(amplitude, 1);
+  const common = {
+    stance,
+    halfWidthM: values.halfWidthM,
+    edgeAmplitudeDeg,
+    maxEdgeAmplitudeDeg: maxEdgeDeg,
+  };
   let result;
 
   if (family === 'glide') {

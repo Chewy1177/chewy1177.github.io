@@ -571,7 +571,11 @@ function configureMovementAmount() {
   const down =
     lesson.unweightingChoices &&
     (lesson.pocketKnife ? pocketUnweighting : shortUnweighting) === 'retraction';
-  const max = down ? 300 : (lesson.maxAmountPercent ?? 140);
+  const max = down
+    ? 300
+    : pocketAppMode && lesson.pocketKnife
+      ? 220
+      : (lesson.maxAmountPercent ?? 140);
   $('amount').max = max;
   $('amount').value = Math.min(Number($('amount').value), max);
 }

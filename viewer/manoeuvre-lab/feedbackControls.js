@@ -20,10 +20,11 @@ import {
   nextPocketSpeed,
 } from './pocketCoachConfig.js';
 import {
+  computePocketDynamicEdgeDeg,
   solveCasiEdgingTorsoPelvisAngles,
   solvePocketCasiTurnBiomechanics,
 } from './pocketCasiBiomechanics.js';
-import { DEFAULT_SLOPE_SIDE_TURNS, SLOPE_SIDE_TURN_COUNTS } from './pocketSlopeSideCam.js';
+import { DEFAULT_SLOPE_SIDE_TURNS } from './pocketSlopeSideCam.js';
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Number.isFinite(v) ? v : 0));
 const parseFinite = (val, fallback) =>
@@ -1217,10 +1218,10 @@ export function mountPocketKsm3Dial(
   telemetryPill.id = 'pk-ksm-telemetry';
   brandWrap.append(titleBadge, brandActions);
 
-  const riderStrip = make('div', 'pk-rider-strip');
+  const riderStrip = make('div', 'pk-rider-strip pk-rider-grid-2x2');
   riderStrip.id = 'pk-rider-strip';
   riderStrip.setAttribute('role', 'group');
-  riderStrip.setAttribute('aria-label', 'Rider height and weight profile');
+  riderStrip.setAttribute('aria-label', 'Rider height, weight, stance, and board fit');
 
   const heightPill = make('div', 'pk-pill-slider');
   const heightLabel = make('label', 'pk-pill-slider-label', 'Height');
@@ -1288,9 +1289,7 @@ export function mountPocketKsm3Dial(
 
   const inclinationPill = make(
     'div',
-    fullCoachMode
-      ? 'pk-pill-slider pk-pill-slider-wide pk-pill-slider-inclination'
-      : 'pk-dial-card pk-dial-inclination pk-pill-slider pk-pill-slider-wide pk-pill-slider-inclination',
+    'pk-dial-card pk-dial-inclination pk-pill-slider pk-pill-slider-wide pk-pill-slider-inclination',
   );
   const inclinationHead = make('div', 'pk-incl-head');
   const inclinationLabel = make(
@@ -1398,19 +1397,16 @@ export function mountPocketKsm3Dial(
   armSwingValue.setAttribute('for', 'pk-arm-swing');
   armSwingPill.append(armSwingLabel, armSwingSlider, armSwingValue);
 
-  if (fullCoachMode) {
-    riderStrip.append(
-      heightPill,
-      weightPill,
-      stancePill,
-      boardPill,
-      inclinationPill,
-      armSwingPill,
-      bindingCard,
-    );
-  } else {
-    riderStrip.append(heightPill, weightPill, stancePill, boardPill, armSwingPill, bindingCard);
-  }
+  riderStrip.append(heightPill, weightPill, stancePill, boardPill);
+
+  const kitSection = make('div', 'pk-kit-section');
+  kitSection.id = 'pk-kit-section';
+  kitSection.append(bindingCard, armSwingPill);
+
+  const riderFitSection = make('div', 'pk-rider-fit-section');
+  riderFitSection.id = 'pk-rider-fit-section';
+  const riderFitEyebrow = make('span', 'pk-strip-eyebrow', 'Body & Board Fit');
+  riderFitSection.append(riderFitEyebrow, riderStrip, telemetryPill);
 
   const modeSection = make('div', 'pk-mode-section');
   modeSection.id = 'pk-mode-section';
@@ -1537,6 +1533,8 @@ export function mountPocketKsm3Dial(
         if (move.id === 'pocket-knife') {
           selectLessonCallback?.('pocket-knife');
           syncBodyOpenFromCurrent();
+          unlockAndFullScale();
+          refreshDynamicEdgeIfUnlocked();
         } else {
           selectLessonCallback?.(move.id);
         }
@@ -1686,39 +1684,21 @@ export function mountPocketKsm3Dial(
     dial3Pills.append(btn);
     return { btn, preset };
   });
-  dial3Card.append(dial3Head, dial3Pills);
+  const weightAmountSlider = make('input', 'pk-range pk-range-weight');
+  weightAmountSlider.id = 'pk-dial-weight-amount';
+  weightAmountSlider.setAttribute('type', 'range');
+  weightAmountSlider.setAttribute('min', '60');
+  weightAmountSlider.setAttribute('max', '220');
+  weightAmountSlider.setAttribute('step', '5');
+  weightAmountSlider.setAttribute('value', '100');
+  weightAmountSlider.value = '100';
+  weightAmountSlider.setAttribute('aria-label', 'Turn weighting intensity percent');
 
-  // Camera Vantages (primary) + Fine Playback Speed (tucked inside Setup to avoid doubling up the on-stage Quick Pill)
+  dial3Card.append(dial3Head, dial3Pills, weightAmountSlider);
+
+  // Camera Vantages (fixed 10-turn Slope Side coach pan; playback/speed live on the stage Quick Pill)
   const transportStrip = make('div', 'pk-transport-strip');
   const cameraEyebrow = make('span', 'pk-strip-eyebrow', 'Camera View');
-
-  const fineSpeedCard = make('div', 'pk-dial-card pk-dial-speed');
-  const fineSpeedHead = make('div', 'pk-dial-head');
-  const fineSpeedLabel = make('label', 'pk-dial-label', 'Fine Playback Speed');
-  fineSpeedLabel.setAttribute('for', 'pk-speed-slider');
-  const speedValue = make('output', 'pk-dial-badge pk-badge-speed', '1.0×');
-  speedValue.id = 'pk-speed-value';
-  speedValue.setAttribute('for', 'pk-speed-slider');
-  fineSpeedHead.append(fineSpeedLabel, speedValue);
-
-  const speedRow = make('div', 'pk-speed-row');
-  const playBtn = make('button', 'pk-transport-btn pk-play-btn', '⏸');
-  playBtn.id = 'pk-play-toggle';
-  playBtn.type = 'button';
-  playBtn.setAttribute('aria-pressed', 'true');
-  playBtn.setAttribute('aria-label', 'Play or pause animation');
-
-  const speedSlider = make('input', 'pk-range pk-range-speed');
-  speedSlider.id = 'pk-speed-slider';
-  speedSlider.setAttribute('type', 'range');
-  speedSlider.setAttribute('min', '0.25');
-  speedSlider.setAttribute('max', '3');
-  speedSlider.setAttribute('step', '0.25');
-  speedSlider.setAttribute('value', String(POCKET_DEFAULT_SPEED));
-  speedSlider.setAttribute('aria-label', 'Playback speed from 0.25x to 3x');
-
-  speedRow.append(playBtn, speedSlider);
-  fineSpeedCard.append(fineSpeedHead, speedRow);
 
   const viewGroup = make('div', 'pk-view-row');
   viewGroup.id = 'pk-view-row';
@@ -1742,32 +1722,11 @@ export function mountPocketKsm3Dial(
     return { btn, vp };
   });
 
-  let activeSlopeTurns = SLOPE_SIDE_TURN_COUNTS.includes(
-    Number(doc.body?.dataset?.pocketSlopeTurns),
-  )
-    ? Number(doc.body.dataset.pocketSlopeTurns)
-    : DEFAULT_SLOPE_SIDE_TURNS;
-  if (doc.body?.dataset && !doc.body.dataset.pocketSlopeTurns) {
-    doc.body.dataset.pocketSlopeTurns = String(activeSlopeTurns);
+  if (doc.body?.dataset) {
+    doc.body.dataset.pocketSlopeTurns = String(DEFAULT_SLOPE_SIDE_TURNS);
   }
-  const slopeTurnsRow = make('div', 'pk-slope-turns-row');
-  slopeTurnsRow.id = 'pk-slope-turns-row';
-  slopeTurnsRow.hidden = doc.body?.dataset?.pocketCameraView !== 'slope-side';
-  const slopeTurnsEyebrow = make('span', 'pk-strip-eyebrow pk-slope-turns-eyebrow', 'Run Loop');
-  const slopeTurnsBtnsWrap = make('div', 'pk-slope-turns-btns');
-  slopeTurnsBtnsWrap.setAttribute('role', 'group');
-  slopeTurnsBtnsWrap.setAttribute('aria-label', 'Slope Side run loop length');
-  const slopeTurnButtons = SLOPE_SIDE_TURN_COUNTS.map((turns) => {
-    const btn = make('button', 'pk-transport-btn pk-slope-turn-btn', `${turns} Turns`);
-    btn.type = 'button';
-    btn.setAttribute('data-pk-slope-turns', String(turns));
-    btn.setAttribute('aria-pressed', String(turns === activeSlopeTurns));
-    slopeTurnsBtnsWrap.append(btn);
-    return { btn, turns };
-  });
-  slopeTurnsRow.append(slopeTurnsEyebrow, slopeTurnsBtnsWrap);
 
-  transportStrip.append(cameraEyebrow, viewGroup, slopeTurnsRow);
+  transportStrip.append(cameraEyebrow, viewGroup);
 
   // Interactive Overlay Filter Strip (Tracks · Force Triangle · CoM Trail) + CoM legend tucked underneath
   const overlaySection = make('div', 'pk-overlay-section');
@@ -1877,26 +1836,6 @@ export function mountPocketKsm3Dial(
   levelTurnsWrap.append(levelTurnsEyebrow, levelTabsRow, levelGrid, switchCountRow);
   coachPresetsWrap.hidden = !fullCoachMode;
 
-  // Collapse Rider Sizing, Binding Angles, Look/Stance, Dial 3, Fine Speed & Telemetry under "Setup & Stance"
-  const setupAccordion = make('details', 'pk-setup-accordion');
-  setupAccordion.id = 'pk-setup-accordion';
-  const setupSummary = make('summary', 'pk-setup-summary', '⚙ Setup & Stance · Duck · Up · 50%');
-  setupSummary.id = 'pk-setup-summary';
-  const setupBody = make('div', 'pk-setup-body');
-  if (fullCoachMode) {
-    setupBody.append(modeSection, dial3Card, riderStrip, fineSpeedCard, telemetryPill);
-  } else {
-    setupBody.append(
-      overlaySection,
-      modeSection,
-      dial3Card,
-      riderStrip,
-      fineSpeedCard,
-      telemetryPill,
-    );
-  }
-  setupAccordion.append(setupSummary, setupBody);
-
   renderManeuverCategory(activeManeuverCatId);
   renderMandatoryLevel(activeLevelId);
 
@@ -1939,11 +1878,15 @@ export function mountPocketKsm3Dial(
       headerRow,
       activeMoveBanner,
       coachPresetsWrap,
-      dial1Card,
       dial2Card,
+      dial1Card,
+      dial3Card,
+      inclinationPill,
       transportStrip,
       overlaySection,
-      setupAccordion,
+      modeSection,
+      kitSection,
+      riderFitSection,
       installCard,
       versionFooter,
     );
@@ -1953,11 +1896,15 @@ export function mountPocketKsm3Dial(
       activeMoveBanner,
       dial2Card,
       dial1Card,
+      dial3Card,
       inclinationPill,
       levelTurnsWrap,
       coachPresetsWrap,
       transportStrip,
-      setupAccordion,
+      overlaySection,
+      modeSection,
+      kitSection,
+      riderFitSection,
       installCard,
       versionFooter,
     );
@@ -2031,6 +1978,10 @@ export function mountPocketKsm3Dial(
     }
     const mixInput = doc.getElementById('pocket-mix');
     if (mixInput) mixInput.disabled = false;
+    const edgeInput = doc.getElementById('edge');
+    if (edgeInput && Number(edgeInput.max) < 68) edgeInput.max = '68';
+    const amountInput = doc.getElementById('amount');
+    if (amountInput && Number(amountInput.max) < 300) amountInput.max = '300';
     const speedOrig = doc.getElementById('speed');
     if (speedOrig && Number(speedOrig.max) < 3) speedOrig.max = '3';
     const speedSide = doc.getElementById('speed-side');
@@ -2118,8 +2069,6 @@ export function mountPocketKsm3Dial(
       const amountInput = doc.getElementById('amount');
       const bendInput = doc.getElementById('board-bend');
       const twistInput = doc.getElementById('board-twist');
-      const playOrig = doc.getElementById('play');
-      const speedOrig = doc.getElementById('speed');
       const elOrig = doc.getElementById('elevation');
       const azOrig = doc.getElementById('azimuth');
 
@@ -2232,6 +2181,7 @@ export function mountPocketKsm3Dial(
         activeUnweightEl?.getAttribute?.('data-short-unweight') ||
         'extension';
       const activePreset = weightPresets.find((p) => p.mode === activeMode) || weightPresets[0];
+      weightAmountSlider.value = String(clamp(amountPct, 60, 220));
       dial3Value.textContent = `${activePreset.shortLabel} · ${amountPct}%`;
       for (const { btn, preset } of weightButtons) {
         btn.setAttribute('aria-pressed', String(preset.mode === activeMode));
@@ -2251,23 +2201,6 @@ export function mountPocketKsm3Dial(
 
       telemetryPill.textContent = `Edge ${edgeDeg}° · Corridor ${widthM.toFixed(1)}m · Board ${boardLengthCm}cm · Stance ${stanceWidthCm}cm (${fmtDeg(frontDeg)}/${fmtDeg(rearDeg)}) · Bend ${displayBendMm.toFixed(1)}mm · Twist ${displayTwistDeg.toFixed(1)}°`;
 
-      const rawSpeed = Number(speedOrig?.value ?? speedSlider.value ?? POCKET_DEFAULT_SPEED);
-      const isPlaying = playOrig
-        ? playOrig.getAttribute('aria-pressed') !== 'false' &&
-          playOrig.textContent !== 'Play' &&
-          rawSpeed > 0
-        : rawSpeed > 0;
-      playBtn.setAttribute('aria-pressed', String(isPlaying));
-      playBtn.textContent = isPlaying ? '⏸' : '▶';
-
-      const curSpeed = clamp(
-        rawSpeed > 0 ? rawSpeed : Number(speedSlider.value || POCKET_DEFAULT_SPEED),
-        0.25,
-        3,
-      );
-      speedSlider.value = String(Math.round(curSpeed * 4) / 4);
-      speedValue.textContent = formatSpeedBadge(curSpeed);
-
       const curEl = Number(elOrig?.value ?? 25);
       const curAz = Number(azOrig?.value ?? -55);
       const camViewDs = doc.body?.dataset?.pocketCameraView;
@@ -2286,13 +2219,8 @@ export function mountPocketKsm3Dial(
       for (const { btn, vp } of viewButtons) {
         btn.setAttribute('aria-pressed', String(vp.view === activeView));
       }
-      slopeTurnsRow.hidden = camViewDs !== 'slope-side';
-      const dsSlopeTurns = Number(doc.body?.dataset?.pocketSlopeTurns);
-      if (SLOPE_SIDE_TURN_COUNTS.includes(dsSlopeTurns)) {
-        activeSlopeTurns = dsSlopeTurns;
-      }
-      for (const { btn, turns } of slopeTurnButtons) {
-        btn.setAttribute('aria-pressed', String(turns === activeSlopeTurns));
+      if (doc.body?.dataset) {
+        doc.body.dataset.pocketSlopeTurns = String(DEFAULT_SLOPE_SIDE_TURNS);
       }
 
       const rawLook = doc.body?.dataset?.pocketXrayMode;
@@ -2331,22 +2259,13 @@ export function mountPocketKsm3Dial(
       }
       comLegend.hidden = !overlayState.com;
 
-      // Sync Setup & Stance accordion summary badge
-      const bindShort = matchedBinding
-        ? matchedBinding.label
-        : `${fmtDeg(frontDeg)}/${fmtDeg(rearDeg)}`;
-      const stanceShort = stanceMode === 'goofy' ? 'Switch' : 'Regular';
-      setupSummary.textContent = `⚙ Setup & Stance · ${bindShort} · ${activePreset.shortLabel} · ${inclinationPct}% · ${stanceShort}`;
-
       // Sync Coach Cards active highlight + Coach Mode Maneuver Switcher banner
       const currentSceneLesson = doc.getElementById('scene')?.dataset?.lesson || 'pocket-knife';
       const isSandbox = currentSceneLesson === 'pocket-knife' || currentSceneLesson === '';
       dial1Card.hidden = !isSandbox;
       dial2Card.hidden = !isSandbox;
       dial3Card.hidden = !isSandbox;
-      if (!fullCoachMode) {
-        inclinationPill.hidden = !isSandbox;
-      }
+      inclinationPill.hidden = !isSandbox;
       activeMoveBanner.hidden = isSandbox;
       if (!isSandbox) {
         const meta = findCoachMoveMeta(currentSceneLesson);
@@ -2420,6 +2339,54 @@ export function mountPocketKsm3Dial(
     }
   };
 
+  const getActiveWeightMode = () => {
+    const activeUnweightEl = doc.querySelector?.('[data-short-unweight][aria-pressed="true"]');
+    return (
+      activeUnweightEl?.dataset?.shortUnweight ||
+      activeUnweightEl?.getAttribute?.('data-short-unweight') ||
+      'extension'
+    );
+  };
+
+  const refreshDynamicEdgeIfUnlocked = () => {
+    if (applyingCoachPreset || activeCoachPresetId || activeMandatoryTurnId) return;
+    const edgeInput = doc.getElementById('edge');
+    if (!edgeInput) return;
+    if (Number(edgeInput.max) < 68) edgeInput.max = '68';
+    const carvePct = clamp(
+      Math.round(parseFinite(doc.getElementById('pocket-mix')?.value ?? carveSlider.value, 0)),
+      0,
+      100,
+    );
+    const widthM = clamp(
+      parseFinite(doc.getElementById('corridor-width')?.value ?? widthSlider.value, 6.5),
+      2,
+      18,
+    );
+    const inclinationPct = clamp(
+      Math.round(parseFinite(inclinationSlider.value, 50) / 5) * 5,
+      0,
+      100,
+    );
+    const amountPct = clamp(
+      Math.round(parseFinite(doc.getElementById('amount')?.value ?? weightAmountSlider.value, 100)),
+      60,
+      240,
+    );
+    const dynEdge = computePocketDynamicEdgeDeg({
+      carvePct,
+      inclinationPct,
+      widthM,
+      weightMode: getActiveWeightMode(),
+      weightAmountPct: amountPct,
+    });
+    if (Number(edgeInput.value) !== dynEdge) {
+      edgeInput.value = String(dynEdge);
+      fireInput(edgeInput);
+      fireChange(edgeInput);
+    }
+  };
+
   const applyCarve = (rawCarvePct, explicitMovement, explicitEdge) => {
     if (!applyingCoachPreset) {
       activeCoachPresetId = null;
@@ -2455,9 +2422,28 @@ export function mountPocketKsm3Dial(
       fireChange(mixInput);
     }
 
-    const edgeDeg = Number.isFinite(explicitEdge) ? explicitEdge : Math.round(16 + 0.14 * carvePct);
+    const dynEdge = computePocketDynamicEdgeDeg({
+      carvePct,
+      inclinationPct: clamp(Math.round(parseFinite(inclinationSlider.value, 50) / 5) * 5, 0, 100),
+      widthM: savedWidth,
+      weightMode: getActiveWeightMode(),
+      weightAmountPct: clamp(
+        Math.round(
+          parseFinite(doc.getElementById('amount')?.value ?? weightAmountSlider.value, 100),
+        ),
+        60,
+        240,
+      ),
+    });
+    const edgeDeg =
+      applyingCoachPreset && Number.isFinite(explicitEdge)
+        ? explicitEdge
+        : Number.isFinite(explicitEdge) && dynEdge <= 30
+          ? explicitEdge
+          : dynEdge;
     const edgeInput = doc.getElementById('edge');
     if (edgeInput) {
+      if (Number(edgeInput.max) < 68) edgeInput.max = '68';
       edgeInput.value = String(edgeDeg);
       fireInput(edgeInput);
       fireChange(edgeInput);
@@ -2529,6 +2515,7 @@ export function mountPocketKsm3Dial(
       100,
     );
     writeNominalBoardFlex(carvePct);
+    if (source === 'inclination') refreshDynamicEdgeIfUnlocked();
     sync();
     syncCallback?.();
   };
@@ -2628,6 +2615,8 @@ export function mountPocketKsm3Dial(
   backSandboxBtn.onclick = () => {
     selectLessonCallback?.('pocket-knife');
     syncBodyOpenFromCurrent();
+    unlockAndFullScale();
+    refreshDynamicEdgeIfUnlocked();
     sync();
     syncCallback?.();
   };
@@ -2694,7 +2683,6 @@ export function mountPocketKsm3Dial(
       doc.body.dataset.pocketOverlayCom = 'on';
       doc.body.dataset.pocketArmSwing = '100';
     }
-    activeSlopeTurns = DEFAULT_SLOPE_SIDE_TURNS;
     const lockInput = doc.getElementById('pocket-lock');
     if (lockInput?.checked) {
       lockInput.checked = false;
@@ -2775,6 +2763,7 @@ export function mountPocketKsm3Dial(
       100,
     );
     writeBodyOpenDeg(widthM, curCarvePct);
+    refreshDynamicEdgeIfUnlocked();
 
     sync();
     syncCallback?.();
@@ -2802,6 +2791,30 @@ export function mountPocketKsm3Dial(
       fireInput(amountInput);
       fireChange(amountInput);
     }
+    weightAmountSlider.value = String(clamp(canonicalAmount, 60, 220));
+    refreshDynamicEdgeIfUnlocked();
+    sync();
+    syncCallback?.();
+  };
+
+  const applyWeightAmount = (rawAmount) => {
+    if (!applyingCoachPreset) {
+      activeCoachPresetId = null;
+      activeMandatoryTurnId = null;
+      activeFrontFootPivot = 0;
+    }
+    const amt = clamp(Math.round(parseFinite(rawAmount, 100) / 5) * 5, 60, 220);
+    weightAmountSlider.value = String(amt);
+    const amountInput = doc.getElementById('amount');
+    if (amountInput) {
+      if (Number(amountInput.max) < amt) {
+        amountInput.max = String(Math.max(300, amt));
+      }
+      amountInput.value = String(amt);
+      fireInput(amountInput);
+      fireChange(amountInput);
+    }
+    refreshDynamicEdgeIfUnlocked();
     sync();
     syncCallback?.();
   };
@@ -2819,15 +2832,13 @@ export function mountPocketKsm3Dial(
   widthSlider.onchange = () => applyWidth(widthSlider.value);
 
   for (const { btn, preset } of weightButtons) {
-    btn.onclick = () => applyWeight(preset.mode, preset.amount);
+    btn.onclick = () => {
+      weightAmountSlider.value = String(preset.amount);
+      applyWeight(preset.mode, preset.amount);
+    };
   }
-
-  playBtn.onclick = () => {
-    const playOrig = doc.getElementById('play');
-    if (playOrig) fireClick(playOrig);
-    sync();
-    syncCallback?.();
-  };
+  weightAmountSlider.oninput = () => applyWeightAmount(weightAmountSlider.value);
+  weightAmountSlider.onchange = () => applyWeightAmount(weightAmountSlider.value);
 
   const applySpeed = (rawSpeed) => {
     const spd = clamp(Math.round(Number(rawSpeed) * 4) / 4, 0.25, 3);
@@ -2846,8 +2857,6 @@ export function mountPocketKsm3Dial(
     sync();
     syncCallback?.();
   };
-  speedSlider.oninput = () => applySpeed(speedSlider.value);
-  speedSlider.onchange = () => applySpeed(speedSlider.value);
 
   for (const { btn, vp } of viewButtons) {
     btn.onclick = () => {
@@ -2858,8 +2867,8 @@ export function mountPocketKsm3Dial(
       const isSpecialCam = vp.view === 'tail-low' || vp.view === 'slope-side';
       if (doc.body?.dataset) {
         doc.body.dataset.pocketCameraView = isSpecialCam ? vp.view : 'orbit';
-        if (vp.view === 'slope-side' && !doc.body.dataset.pocketSlopeTurns) {
-          doc.body.dataset.pocketSlopeTurns = String(activeSlopeTurns);
+        if (vp.view === 'slope-side') {
+          doc.body.dataset.pocketSlopeTurns = String(DEFAULT_SLOPE_SIDE_TURNS);
         }
       }
       if (!isSpecialCam) {
@@ -2879,23 +2888,6 @@ export function mountPocketKsm3Dial(
       sync();
       syncCallback?.();
     };
-  }
-  const applySlopeTurns = (turns) => {
-    const nextTurns = SLOPE_SIDE_TURN_COUNTS.includes(Number(turns))
-      ? Number(turns)
-      : DEFAULT_SLOPE_SIDE_TURNS;
-    activeSlopeTurns = nextTurns;
-    if (doc.body?.dataset) {
-      doc.body.dataset.pocketSlopeTurns = String(nextTurns);
-    }
-    for (const { btn, turns: t } of slopeTurnButtons) {
-      btn.setAttribute('aria-pressed', String(t === activeSlopeTurns));
-    }
-    sync();
-    syncCallback?.();
-  };
-  for (const { btn, turns } of slopeTurnButtons) {
-    btn.onclick = () => applySlopeTurns(turns);
   }
   const applyLookMode = (nextMode) => {
     lookMode = ['solid', 'xray', 'wireframe'].includes(nextMode) ? nextMode : 'solid';
@@ -3099,9 +3091,7 @@ export function mountPocketKsm3Dial(
   };
 
   const cycleSpeed = () => {
-    const cur = Number(
-      doc.getElementById('speed')?.value ?? speedSlider.value ?? POCKET_DEFAULT_SPEED,
-    );
+    const cur = Number(doc.getElementById('speed')?.value ?? POCKET_DEFAULT_SPEED);
     const next = nextPocketSpeed(cur, POCKET_SPEED_STOPS);
     applySpeed(next);
   };
@@ -3137,9 +3127,7 @@ export function mountPocketKsm3Dial(
                 : 'angle';
     const activeViewLabel =
       viewPresets.find((vp) => vp.view === activeViewKey)?.label || 'Front 45°';
-    const rawSpd = Number(
-      doc.getElementById('speed')?.value ?? speedSlider.value ?? POCKET_DEFAULT_SPEED,
-    );
+    const rawSpd = Number(doc.getElementById('speed')?.value ?? POCKET_DEFAULT_SPEED);
     const playOrig = doc.getElementById('play');
     const isPlaying = playOrig
       ? playOrig.getAttribute('aria-pressed') !== 'false' &&

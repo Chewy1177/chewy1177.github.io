@@ -16,7 +16,8 @@ export function traverseTeachingMotion(values = {}) {
   const stance = values.stance === 'goofy' ? 'goofy' : 'regular';
   const phase = clamp(values.phase, 0, 1, 0);
   const intensity = clamp(values.intensity, 0, 1, 1);
-  const edgeAmplitudeDeg = clamp(values.edgeAmplitudeDeg, 0, 40, 20);
+  const maxEdgeDeg = clamp(values.maxEdgeAmplitudeDeg, 40, 68, 40);
+  const edgeAmplitudeDeg = clamp(values.edgeAmplitudeDeg, 0, maxEdgeDeg, 20);
   // The cycle starts and finishes at the taller pose, with zero flex velocity.
   const flexPhase = Math.sin(Math.PI * phase) ** 2;
   const amount = flexPhase * intensity;
@@ -27,10 +28,19 @@ export function traverseTeachingMotion(values = {}) {
     phase: 0.5,
     intensity: 1,
     edgeAmplitudeDeg,
+    maxEdgeAmplitudeDeg: maxEdgeDeg,
     halfWidthM: values.halfWidthM,
   };
   const motion = stanceTeachingMotion(stanceValues);
   const toeSign = stance === 'goofy' ? 1 : -1;
+  if (edgeAmplitudeDeg > 40) {
+    const edgeSign = edge === 'toe' ? toeSign : -toeSign;
+    const rollDeg = -edgeSign * edgeAmplitudeDeg;
+    motion.board.setFromAxisAngle(NOSE, THREE.MathUtils.degToRad(rollDeg));
+    motion.boardPosition.copy(motion.pivot).sub(motion.pivot.clone().applyQuaternion(motion.board));
+    motion.target.edgeAmplitudeDeg = edgeAmplitudeDeg;
+    motion.target.boardRollDeg = rollDeg;
+  }
   let trunkFlexDeg, pelvisTiltDeg, heightM, posteriorM;
   if (edge === 'heel') {
     trunkFlexDeg = 4 + 28 * amount;

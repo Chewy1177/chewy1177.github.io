@@ -1,13 +1,13 @@
-// Stationary slope-side coach observer pan camera for Trackk KSM Simulator V8.3.
-// Plants the observer on the piste margin watching a 10, 20, or 30-turn run from
-// uphill approach through close pass-by to downhill ride-away, then snaps cleanly
+// Stationary slope-side coach observer pan camera for Trackk KSM Simulator V8.6.
+// Plants the observer on the piste margin watching a 10-turn run from uphill
+// approach through close pass-by to downhill ride-away, then snaps cleanly
 // back uphill on loop wrap so there is never a 180-degree whip-pan.
 
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 
-export const SLOPE_SIDE_TURN_COUNTS = Object.freeze([10, 20, 30]);
-export const DEFAULT_SLOPE_SIDE_TURNS = 20;
+export const SLOPE_SIDE_TURN_COUNTS = Object.freeze([10]);
+export const DEFAULT_SLOPE_SIDE_TURNS = 10;
 
 export const SLOPE_SIDE_SPEC = Object.freeze({
   mode: 'slope-side',

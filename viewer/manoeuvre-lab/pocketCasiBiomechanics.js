@@ -1,8 +1,13 @@
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Number.isFinite(v) ? v : 0));
 
+const quinticUnit = (x) => {
+  const u = clamp(x, 0, 1);
+  return u * u * u * (u * (u * 6 - 15) + 10);
+};
+
 export const CASI_BIOMECHANICS_SPEC = Object.freeze({
   schema: 'TrackkCasiBiomechanicsV1',
-  revision: 'V8.5',
+  revision: 'V8.6',
   sources: Object.freeze([
     'CASI Reference Guide Ch.4 Skills Concept pp. 43-59',
     'CASI Reference Guide App.3 Physics & Biomechanics pp. 143-150',
@@ -12,10 +17,36 @@ export const CASI_BIOMECHANICS_SPEC = Object.freeze({
   bootTongueDorsiflexionMaxDeg: 30,
   posteriorPelvicTuckThresholdPyM: -0.105,
   posteriorPelvicTuckMaxDeg: 11.5,
+  extremeRetractionPelvicTuckMaxDeg: 23.0,
+  maxEuroCarveEdgeDeg: 62,
   maxRadialReachM: 0.726,
   inclinationExcessPastBoardDeg: 0,
   progressiveToeEdgeBonusMaxDeg: 5.0,
 });
+
+export function computePocketDynamicEdgeDeg({
+  carvePct = 0,
+  inclinationPct = 50,
+  widthM = 6.5,
+  weightMode = 'extension',
+  weightAmountPct = 100,
+} = {}) {
+  const c = clamp(carvePct, 0, 100);
+  const incl = clamp(inclinationPct, 0, 100);
+  const w = clamp(widthM, 2, 18);
+  const amt = clamp(weightAmountPct, 60, 240);
+  const baseEdge = 16 + 0.14 * c;
+  const carveT = quinticUnit((c - 65) / 35);
+  const inclT = quinticUnit((incl - 60) / 40);
+  const wideT = quinticUnit((w - 4.5) / 6.5);
+  const euroBonus = 30.0 * carveT * inclT * (0.35 + 0.65 * wideT);
+  const shortT = quinticUnit((3.6 - w) / 1.6);
+  const downT = weightMode === 'retraction' ? quinticUnit((amt - 120) / 100) : 0;
+  const shortDynBonus = (4.5 + 4.5 * (c / 100)) * shortT * downT;
+  return Math.round(
+    clamp(baseEdge + euroBonus + shortDynBonus, 14, CASI_BIOMECHANICS_SPEC.maxEuroCarveEdgeDeg),
+  );
+}
 
 export function computeProgressiveToeEdgeBonusDeg(baseEdgeAmpDeg = 0) {
   const e = clamp(baseEdgeAmpDeg, 0, 45);
@@ -49,8 +80,10 @@ export function solveCasiEdgingTorsoPelvisAngles({
   shortAng = 0,
   shortGeom = 0,
   effAng = 1,
+  tuckEngage = effAng,
   posiP = 0,
   balancedSpineFoldDeg = 0,
+  crossoverSpineFoldDeg = 0,
   posteriorPelvicTuckRawDeg = 0,
   trunkSideBendExtraDeg = 0,
   flatCenterHingeDeg = 0,
@@ -101,9 +134,10 @@ export function solveCasiEdgingTorsoPelvisAngles({
     (insideSign * (pelvAngToeDeg * (1 - heelBlend) + pelvAngHeelDeg * heelBlend) * smoothLoad +
       0.55 * flatHingeTerm) *
       effAng || 0;
-  const pelvSagittalTuckDeg = stanceSign * activePelvicTuckDeg * effAng || 0;
+  const pelvSagittalTuckDeg = stanceSign * activePelvicTuckDeg * tuckEngage || 0;
 
-  const trunkZDeg = trunkZ_Ang * effAng + trunkSideBendExtraDeg;
+  const trunkZDeg =
+    trunkZ_Ang * effAng - stanceSign * crossoverSpineFoldDeg + trunkSideBendExtraDeg;
   const pelvZDeg = pelvZEdgingDeg + pelvSagittalTuckDeg;
 
   return {
@@ -155,8 +189,10 @@ export function solvePocketCasiTurnBiomechanics({
   const shortness = clamp((6.0 - corridorM) / 3.5, 0, 1);
   const shortAng = shortness * effAng * coneEnvelope;
   const dynShort = Math.pow(shortness, 1.3) * effAng * coneEnvelope;
-  const ampGain = clamp(amplitude, 0.6, 2.0);
-  const retractionDrive = clamp(0.85 + 0.28 * (ampGain - 1), 0.75, 1.22);
+  const ampGain = clamp(amplitude, 0.6, 2.4);
+  const retractionDrive = clamp(0.85 + 0.28 * (Math.min(ampGain, 2.0) - 1), 0.75, 1.22);
+  const midWeightDrive = clamp(1 + 0.25 * (ampGain - 1.25), 0.84, 1.24);
+  const upWeightDrive = clamp(1 + 0.3 * (ampGain - 1.0), 0.82, 1.36);
 
   // Law 1: CASI Clock-Face Phase & Resultant GRF Asymmetry (CASI pp. 53, 56, 146-148, 175).
   // Above fall line gravity accelerates the rider; below fall line gravity adds to centripetal load.
@@ -179,6 +215,13 @@ export function solvePocketCasiTurnBiomechanics({
   const isMid = edgeChange === 'mid-weighting';
   const isDown = edgeChange === 'retraction';
   const isCompactTrans = isMid || isDown;
+
+  const highDownDrive = isDown ? quinticUnit((ampGain - 1.62) / 0.58) : 0;
+  const euroEnv = quinticUnit((refAmpDeg - 41) / 17) * quinticUnit((effIncl - 0.55) / 0.45);
+  const euroDownCross = isDown
+    ? euroEnv * quinticUnit((ampGain - 1.15) / 0.45) * (1 + 0.18 * highDownDrive)
+    : 0;
+  const shortDownPunch = isDown ? highDownDrive * shortness * duckOnly : 0;
 
   // Law 2: CASI Unweighting & Pressure Modalities (CASI pp. 51-54, 148, 187).
   const weightLoad = isDown
@@ -207,14 +250,19 @@ export function solvePocketCasiTurnBiomechanics({
     ? (-0.088 * retractionDrive +
         0.032 * effIncl -
         0.048 * shortAng -
-        0.032 * dynShort * retractionDrive) *
+        0.032 * dynShort * retractionDrive -
+        0.056 * shortDownPunch -
+        (0.145 + 0.022 * highDownDrive) * euroDownCross) *
         (1 - 0.88 * posiP) +
       0.006 * posiP
     : isMid
-      ? (-0.046 + 0.024 * effIncl - (0.036 + 0.018 * heelBlend) * shortAng - 0.026 * dynShort) *
+      ? (-0.046 * midWeightDrive +
+          0.024 * effIncl -
+          (0.036 + 0.018 * heelBlend) * shortAng -
+          0.026 * dynShort) *
           (1 - 0.85 * posiP) +
         0.006 * posiP
-      : (0.041 + 0.005 * effIncl + 0.012 * shortAng) * (1 - 0.75 * posiP);
+      : (0.041 * upWeightDrive + 0.005 * effIncl + 0.012 * shortAng) * (1 - 0.75 * posiP);
 
   // Law 3: CASI Edging Decomposition, Inclination plus Angulation (CASI pp. 49-50, 148).
   const pxInclToe =
@@ -284,7 +332,7 @@ export function solvePocketCasiTurnBiomechanics({
   );
 
   const resultantVerticalWave =
-    dynShort > 1e-4
+    (dynShort > 1e-4
       ? isCompactTrans
         ? dynShort *
           (0.028 * initiationOpen -
@@ -292,7 +340,8 @@ export function solvePocketCasiTurnBiomechanics({
         : dynShort *
           (0.026 * (0.35 + 0.65 * heelBlend) * initiationOpen -
             (0.014 + 0.058 * heelBlend) * completionPulse)
-      : 0;
+      : 0) -
+    0.015 * shortDownPunch * reboundRetractWave;
 
   const surfRhythmY =
     (goldenKneeWeight - weightLoad) *
@@ -320,9 +369,10 @@ export function solvePocketCasiTurnBiomechanics({
   // where both knees stay athletic (>= 38 deg) and rear ankle stays under 30 deg dorsiflexion.
   const alpinePyTarget =
     0.02 + 0.002 * effIncl + 0.002 * (1 - smoothLoad) * (isCompactTrans ? -1 : 1);
+  const minPyFloor = -0.24 - 0.025 * Math.max(highDownDrive, euroDownCross);
   let py = clamp(
     rawPy * (1 - alpineS) + alpinePyTarget * alpineS,
-    -0.24,
+    minPyFloor,
     posiP > 0.05 ? 0.072 : 0.12,
   );
 
@@ -336,12 +386,8 @@ export function solvePocketCasiTurnBiomechanics({
     0.25,
   );
 
-  const quintic01 = (x) => {
-    const u = clamp(x, 0, 1);
-    return u * u * u * (u * (u * 6 - 15) + 10);
-  };
   const pedalWave = (Math.sin(twoTheta) * turnSin2) / 0.649519052838329;
-  const retractDepthFade = quintic01((py + 0.096) / 0.055);
+  const retractDepthFade = quinticUnit((py + 0.096) / 0.055);
   const alpinePedalFade = Math.pow(clamp(1 - 1.15 * posiP, 0, 1), 1.5) * (1 - alpineS);
   const heelPedalTaper = 1 - 0.44 * heelBlend;
   const pedalModeGain = (isCompactTrans ? 1.1 : 0.78) * heelPedalTaper;
@@ -385,7 +431,7 @@ export function solvePocketCasiTurnBiomechanics({
   const compactConeFade = clamp((0.5 - posiP) / 0.12, 0, 1);
   const coneActive = isCompactTrans ? compactConeFade : clamp(shortAng / 0.18, 0, 1);
   if (coneActive > 1e-4) {
-    const coneZeroPy = -0.042 + 0.004 * duckOnly + 0.135 * posiP;
+    const coneZeroPy = -0.042 + 0.004 * duckOnly + 0.008 * shortDownPunch + 0.135 * posiP;
     const minHeelwardM = (coneZeroPy - py) * 1.15;
     const curHeelwardM = -toeSign * px;
     const smoothMargin = 0.022;
@@ -421,11 +467,20 @@ export function solvePocketCasiTurnBiomechanics({
   // so sideways-mounted hip abduction stays well inside Monty's 55 deg socket limit.
   const tuckStartY = CASI_BIOMECHANICS_SPEC.posteriorPelvicTuckThresholdPyM;
   const deepRetractDepth = 0.5 * (tuckStartY - py + Math.hypot(tuckStartY - py, 0.02));
-  const posteriorPelvicTuckRawDeg = clamp(
-    deepRetractDepth * 122 * (1 - posiP),
-    0,
-    CASI_BIOMECHANICS_SPEC.posteriorPelvicTuckMaxDeg,
-  );
+  const euroTuckTerm = 1.18 * euroDownCross * (1 - smoothLoad);
+  const dynamicTuckBoost =
+    0.5 * (shortDownPunch + euroTuckTerm + Math.hypot(shortDownPunch - euroTuckTerm, 0.08)) - 0.04;
+  const rawTuckCeiling = CASI_BIOMECHANICS_SPEC.posteriorPelvicTuckMaxDeg + 11.5 * dynamicTuckBoost;
+  const maxTuckCap = CASI_BIOMECHANICS_SPEC.extremeRetractionPelvicTuckMaxDeg;
+  const tuckCeilingDeg =
+    0.5 * (rawTuckCeiling + maxTuckCap - Math.hypot(rawTuckCeiling - maxTuckCap, 0.6));
+  const rawPelvicTuck = Math.max(0, deepRetractDepth * (122 + 62 * dynamicTuckBoost) * (1 - posiP));
+  const tuckKnee = tuckCeilingDeg * 0.72;
+  const tuckHead = Math.max(1e-4, tuckCeilingDeg - tuckKnee);
+  const posteriorPelvicTuckRawDeg =
+    rawPelvicTuck <= tuckKnee
+      ? rawPelvicTuck
+      : tuckKnee + tuckHead * Math.tanh((rawPelvicTuck - tuckKnee) / tuckHead);
 
   const balancedSpineFoldDeg =
     dynShort *
@@ -434,6 +489,12 @@ export function solvePocketCasiTurnBiomechanics({
       ? (1.5 - 0.3 * duckOnly) * reboundRetractWave
       : (1.0 - 0.2 * duckOnly) * completionPulse);
   const flatCenterHingeDeg = 6.2 * duckOnly;
+  const tuckEngage = clamp(
+    effAng + (1 - effAng) * euroDownCross * Math.pow(1 - smoothLoad, 2),
+    0,
+    1,
+  );
+  const crossoverSpineFoldDeg = 7.5 * euroDownCross * Math.pow(1 - smoothLoad, 2) * duckOnly;
 
   const { trunkZDeg, pelvZDeg, pelvZEdgingDeg, pelvSagittalTuckDeg } =
     solveCasiEdgingTorsoPelvisAngles({
@@ -444,8 +505,10 @@ export function solvePocketCasiTurnBiomechanics({
       shortAng,
       shortGeom: shortness * coneEnvelope,
       effAng,
+      tuckEngage,
       posiP,
       balancedSpineFoldDeg,
+      crossoverSpineFoldDeg,
       posteriorPelvicTuckRawDeg,
       trunkSideBendExtraDeg: (posi?.trunkSideBendExtraDeg ?? 0) * (1 - 0.12 * shortness),
       flatCenterHingeDeg,
@@ -470,6 +533,6 @@ export function solvePocketCasiTurnBiomechanics({
     pelvisCoronalDeg,
     pedalWave,
     completionPulse,
-    posteriorPelvicTuckDeg: posteriorPelvicTuckRawDeg * effAng,
+    posteriorPelvicTuckDeg: posteriorPelvicTuckRawDeg * tuckEngage,
   };
 }
