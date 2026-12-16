@@ -2,10 +2,10 @@
 // for Trackk KSM Simulator V8.6.
 
 export const POCKET_KNIFE_VERSION = Object.freeze({
-  version: '2.19.0',
+  version: '2.19.1',
   engine: 'V8.6',
-  buildNumber: 21,
-  label: 'KSM Simulator v2.19.0 · Build #21 · KSM V8.6',
+  buildNumber: 22,
+  label: 'KSM Simulator v2.19.1 · Build #22 · KSM V8.6',
 });
 
 export const POCKET_OUTFIT_PRESETS = Object.freeze([

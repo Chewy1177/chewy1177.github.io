@@ -317,7 +317,7 @@ export function createPocketV63Overlay(THREE, scene, environment) {
       color: 0xffffff,
       vertexColors: true,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.42,
       side: THREE.DoubleSide,
       depthWrite: false,
     }),
@@ -372,7 +372,7 @@ export function createPocketV63Overlay(THREE, scene, environment) {
   carveCoreMesh.frustumCulled = false;
   carveCoreMesh.renderOrder = 4;
 
-  l4TrackGroup.add(sprayMesh, scrapeMesh, bermMesh, carveUnderMesh, carveCoreMesh);
+  l4TrackGroup.add(scrapeMesh, sprayMesh, bermMesh, carveUnderMesh, carveCoreMesh);
   const scrapeState = {};
   const bermState = {};
   const sprayState = {};
@@ -583,6 +583,7 @@ export function createPocketV63Overlay(THREE, scene, environment) {
 
     const effCut = clamp(cutWeight, 0, 1);
     const skidScale = Math.max(0, 1 - effCut);
+    const skidEnv = effCut >= 0.94 || skidScale <= 0.06 ? 0 : skidScale / (1 + 0.32 * skidScale);
     const n = samples.length;
     const maxVerts = (n + 4) * 6;
 
@@ -592,13 +593,6 @@ export function createPocketV63Overlay(THREE, scene, environment) {
     ensureQuadBuffers(THREE, carveUnderGeo, carveUnderState, maxVerts, false);
     ensureQuadBuffers(THREE, carveCoreGeo, carveCoreState, maxVerts, false);
 
-    let cuV = 0;
-    let ccV = 0;
-    let prevCU_L = null;
-    let prevCU_R = null;
-    let prevCC_L = null;
-    let prevCC_R = null;
-    let prevCol = colFlatCarve;
     const underHalf = effCut >= 0.85 ? 0.025 : 0.017;
     const coreHalf = effCut >= 0.85 ? 0.013 : 0.009;
 
@@ -613,25 +607,135 @@ export function createPocketV63Overlay(THREE, scene, environment) {
       return roll < 0 ? -1 : 1;
     };
 
+    const txArr = new Float64Array(n);
+    const tzArr = new Float64Array(n);
+    const crossArr = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const p0 = samples[Math.max(0, i - 1)].centre;
+      const p2 = samples[Math.min(n - 1, i + 1)].centre;
+      const tx = p2.x - p0.x;
+      const tz = p2.z - p0.z;
+      const tl = Math.hypot(tx, tz) || 1;
+      txArr[i] = tx / tl;
+      tzArr[i] = tz / tl;
+      if (i > 0 && i < n - 1) {
+        const p1 = samples[i].centre;
+        crossArr[i] = (p1.x - p0.x) * (p2.z - p1.z) - (p1.z - p0.z) * (p2.x - p1.x);
+      }
+    }
+    crossArr[0] = crossArr[1];
+    crossArr[n - 1] = crossArr[n - 2];
+
+    // Partition into smooth curvature lobes at fractional inflection crossings so the outer
+    // thin rail stays strictly single-inflection with zero double curves.
+    const crossings = [0];
+    const lobeSigns = [];
+    let prevCrossIdx = 0;
+    let prevCrossSign = 0;
+    for (let i = 0; i < n; i++) {
+      if (Math.abs(crossArr[i]) < 1e-7) continue;
+      const s = -Math.sign(crossArr[i]);
+      if (prevCrossSign === 0) {
+        prevCrossSign = s;
+        lobeSigns.push(s);
+      } else if (s !== prevCrossSign) {
+        const c0 = Math.abs(crossArr[prevCrossIdx]);
+        const c1 = Math.abs(crossArr[i]);
+        const frac =
+          c0 + c1 > 0
+            ? prevCrossIdx + (i - prevCrossIdx) * (c0 / (c0 + c1))
+            : 0.5 * (prevCrossIdx + i);
+        crossings.push(frac);
+        prevCrossSign = s;
+        lobeSigns.push(s);
+      }
+      prevCrossIdx = i;
+    }
+    crossings.push(n - 1);
+
+    const signedOutOffset = new Float64Array(n);
+    const signedInOffset = new Float64Array(n);
+    const lobeU = new Float64Array(n);
+    const lobeIdx = new Int32Array(n).fill(-1);
+    const pPivot = clamp(Number.isFinite(frontFootPivot) ? frontFootPivot : 0, 0, 0.5) * skidScale;
+    const pivotSkew = clamp(0.68 * pPivot, 0, 0.23);
+
+    if (skidEnv > 0 && lobeSigns.length > 0) {
+      for (let L = 0; L < lobeSigns.length; L++) {
+        const i0 = crossings[L];
+        const i1 = crossings[L + 1];
+        const lastRoll = Math.abs(
+          samples[n - 1].boardRollDeg ?? samples[n - 1]._trackMeta?.boardRollDeg ?? 0,
+        );
+        const span =
+          L === lobeSigns.length - 1 && lobeSigns.length >= 2 && lastRoll > 4
+            ? Math.max(1e-6, i1 - i0, crossings[L] - crossings[L - 1])
+            : Math.max(1e-6, i1 - i0);
+        const startSample = L === 0 ? 0 : Math.ceil(i0);
+        const endSample = L === lobeSigns.length - 1 ? n - 1 : Math.floor(i1);
+        for (let i = startSample; i <= endSample; i++) {
+          const u = clamp((i - i0) / span, 0, 1);
+          const arch = Math.sin(Math.PI * u) * (1 + pivotSkew * Math.cos(Math.PI * u));
+          signedOutOffset[i] = lobeSigns[L] * 0.148 * skidEnv * arch;
+          signedInOffset[i] = -lobeSigns[L] * 0.152 * skidEnv * arch;
+          lobeU[i] = u;
+          lobeIdx[i] = L;
+        }
+      }
+    } else if (skidEnv > 0) {
+      let runStart = -1;
+      let runSide = 0;
+      let runCount = 0;
+      const flushStraightRun = (start, end, side) => {
+        const count = end - start + 1;
+        if (count < 3) return;
+        const rIdx = runCount++;
+        for (let k = 0; k < count; k++) {
+          const i = start + k;
+          const u = k / Math.max(1, count - 1);
+          const taper = Math.sin(Math.PI * u);
+          signedOutOffset[i] = side * 0.145 * skidEnv * taper;
+          signedInOffset[i] = -side * 0.15 * skidEnv * taper;
+          lobeU[i] = u;
+          lobeIdx[i] = rIdx;
+        }
+      };
+      for (let i = 0; i < n; i++) {
+        const side = rowSide(samples[i]);
+        if (side === 0) {
+          if (runStart >= 0) flushStraightRun(runStart, i - 1, runSide);
+          runStart = -1;
+          runSide = 0;
+        } else if (runStart < 0 || side !== runSide) {
+          if (runStart >= 0) flushStraightRun(runStart, i - 1, runSide);
+          runStart = i;
+          runSide = side;
+        }
+      }
+      if (runStart >= 0) flushStraightRun(runStart, n - 1, runSide);
+    }
+
+    let cuV = 0;
+    let ccV = 0;
+    let prevCU_L = null;
+    let prevCU_R = null;
+    let prevCC_L = null;
+    let prevCC_R = null;
+    let prevCol = colFlatCarve;
+
+    // Place the thin crisp cased track on the outer boundary of the swept snow track.
     for (let i = 0; i < n; i++) {
       const row = samples[i];
-      const prev = samples[Math.max(0, i - 1)];
-      const next = samples[Math.min(n - 1, i + 1)];
-      const tx = next.centre.x - prev.centre.x;
-      const tz = next.centre.z - prev.centre.z;
-      const tl = Math.hypot(tx, tz) || 1;
-      const nx = -tz / tl;
-      const nz = tx / tl;
-
+      const nx = -tzArr[i];
+      const nz = txArr[i];
       const s = rowSide(row);
       const col = s < 0 ? colHeelCarve : s > 0 ? colToeCarve : colFlatCarve;
-      // Follow the single-inflection authored centre curve so edge changes between
-      // bananas stay a smooth continuous arc without double-curve S-hooks.
-      const anchor = row.centre;
-      const uL = proj(anchor.x - nx * underHalf, anchor.z - nz * underHalf, 0.0062);
-      const uR = proj(anchor.x + nx * underHalf, anchor.z + nz * underHalf, 0.0062);
-      const cL = proj(anchor.x - nx * coreHalf, anchor.z - nz * coreHalf, 0.0074);
-      const cR = proj(anchor.x + nx * coreHalf, anchor.z + nz * coreHalf, 0.0074);
+      const ax = row.centre.x + nx * signedOutOffset[i];
+      const az = row.centre.z + nz * signedOutOffset[i];
+      const uL = proj(ax - nx * underHalf, az - nz * underHalf, 0.0062);
+      const uR = proj(ax + nx * underHalf, az + nz * underHalf, 0.0062);
+      const cL = proj(ax - nx * coreHalf, az - nz * coreHalf, 0.0074);
+      const cR = proj(ax + nx * coreHalf, az + nz * coreHalf, 0.0074);
       if (prevCU_L) {
         cuV = writeTexturedQuad(
           carveUnderState,
@@ -674,48 +778,47 @@ export function createPocketV63Overlay(THREE, scene, environment) {
     carveCoreGeo.attributes.color.needsUpdate = true;
     carveCoreGeo.setDrawRange(0, ccV);
 
-    if (effCut >= 0.94 || skidScale <= 0.06) {
+    if (skidEnv <= 0) {
       scrapeGeo.setDrawRange(0, 0);
       bermGeo.setDrawRange(0, 0);
       sprayGeo.setDrawRange(0, 0);
       return;
     }
 
-    const runs = [];
-    let cur = null;
+    const segments = [];
+    let curSeg = null;
     for (let i = 0; i < n; i++) {
-      const side = rowSide(samples[i]);
-      if (side === 0) {
-        if (cur) runs.push(cur);
-        cur = null;
+      const row = samples[i];
+      const side = rowSide(row);
+      const lid = lobeIdx[i];
+      const active =
+        side !== 0 &&
+        lid >= 0 &&
+        !row.airborne &&
+        Math.abs(signedOutOffset[i] - signedInOffset[i]) > 1e-4;
+      if (!active) {
+        if (curSeg) segments.push(curSeg);
+        curSeg = null;
         continue;
       }
-      if (!cur || cur.side !== side) {
-        if (cur) runs.push(cur);
-        cur = { side, start: i, end: i };
+      if (!curSeg || curSeg.lobe !== lid || curSeg.side !== side) {
+        if (curSeg) segments.push(curSeg);
+        curSeg = { lobe: lid, side, start: i, end: i };
       } else {
-        cur.end = i;
+        curSeg.end = i;
       }
     }
-    if (cur) runs.push(cur);
+    if (curSeg) segments.push(curSeg);
 
     let scV = 0;
     let bmV = 0;
     let spV = 0;
 
-    for (const run of runs) {
-      const count = run.end - run.start + 1;
+    for (const seg of segments) {
+      const count = seg.end - seg.start + 1;
       if (count < 3) continue;
 
-      let sumCross = 0;
-      for (let i = run.start + 1; i < run.end; i++) {
-        const p0 = samples[i - 1].centre;
-        const p1 = samples[i].centre;
-        const p2 = samples[i + 1].centre;
-        sumCross += (p1.x - p0.x) * (p2.z - p1.z) - (p1.z - p0.z) * (p2.x - p1.x);
-      }
-      const outSign = Math.abs(sumCross) > 1e-6 ? -Math.sign(sumCross) : run.side;
-      const isHeel = run.side < 0;
+      const isHeel = seg.side < 0;
       const scrapeCol = isHeel ? colHeelScrape : colToeScrape;
       const bermCol = isHeel ? colHeelBerm : colToeBerm;
       const sprayCol = isHeel ? colHeelSpray : colToeSpray;
@@ -725,52 +828,48 @@ export function createPocketV63Overlay(THREE, scene, environment) {
       let prevIn = null;
       let prevOut = null;
       let prevBermIn = null;
+      let prevBermOut = null;
+      let prevSprayBase = null;
       let prevSprayOut = null;
 
       for (let k = 0; k < count; k++) {
-        const idx = run.start + k;
+        const idx = seg.start + k;
         const row = samples[idx];
-        const prevRow = samples[Math.max(run.start, idx - 1)];
-        const nextRow = samples[Math.min(run.end, idx + 1)];
+        const prevRow = samples[Math.max(seg.start, idx - 1)];
         if (k > 0) {
           arcLen += Math.hypot(row.centre.x - prevRow.centre.x, row.centre.z - prevRow.centre.z);
         }
-        const tx = nextRow.centre.x - prevRow.centre.x;
-        const tz = nextRow.centre.z - prevRow.centre.z;
-        const tLen = Math.hypot(tx, tz) || 1;
-        const nx = outSign * (-tz / tLen);
-        const nz = outSign * (tx / tLen);
 
-        const absRollRow = Math.abs(row.boardRollDeg ?? row._trackMeta?.boardRollDeg ?? 18);
-        const u = k / Math.max(1, count - 1);
-        const p = clamp(Number.isFinite(frontFootPivot) ? frontFootPivot : 0, 0, 0.5) * skidScale;
-        // Center pivot (p = 0, Levels 3 & 4) draws a symmetric crescent peaking at u = 0.5.
-        // Slight front-foot pivot (p > 0, Levels 1 & 2) fans fatter in the upper/top half of the turn.
-        const uWarp = p > 1e-4 ? Math.pow(u, 1 - 0.68 * p) : u;
-        const upperFan = 1 + 0.36 * p * Math.cos(0.5 * Math.PI * u);
-        const crescent = Math.pow(Math.max(0, Math.sin(Math.PI * uWarp)), 1.15) * upperFan;
-        const rollGain = clamp(absRollRow / 22, 0.55, 1.12);
-        const spanM = (0.14 + 0.34 * rollGain) * skidScale * crescent;
+        const baseNx = -tzArr[idx];
+        const baseNz = txArr[idx];
+        const inOff = signedInOffset[idx];
+        const outOff = signedOutOffset[idx];
+        const outSign = outOff >= inOff ? 1 : -1;
+        const outNx = outSign * baseNx;
+        const outNz = outSign * baseNz;
+        const spanM = Math.abs(outOff - inOff);
 
-        const inX = row.centre.x;
-        const inZ = row.centre.z;
-        const outX = inX + nx * spanM;
-        const outZ = inZ + nz * spanM;
+        const inX = row.centre.x + baseNx * inOff;
+        const inZ = row.centre.z + baseNz * inOff;
+        const outX = row.centre.x + baseNx * outOff;
+        const outZ = row.centre.z + baseNz * outOff;
 
-        const bermWidth = Math.min(spanM * 0.45, 0.052);
-        const bermInX = outX - nx * bermWidth;
-        const bermInZ = outZ - nz * bermWidth;
+        const cutWidth = Math.min(spanM * 0.16, 0.018);
+        const bermOutX = inX + outNx * cutWidth;
+        const bermOutZ = inZ + outNz * cutWidth;
 
+        const u = lobeU[idx];
+        const apexFocus = Math.pow(Math.max(0, Math.sin(Math.PI * u)), 2.2);
         const ageSamples = n - 1 - idx;
         const sprayRamp = smoothstep(2, 14, ageSamples);
-        const sprayWidth = 0.22 * crescent * skidScale * sprayRamp;
-        const sprayOutX = outX + nx * sprayWidth;
-        const sprayOutZ = outZ + nz * sprayWidth;
+        const sprayWidth = spanM * 0.16 * apexFocus * sprayRamp;
+        const sprayOutX = outX + outNx * sprayWidth;
+        const sprayOutZ = outZ + outNz * sprayWidth;
 
         const pIn = proj(inX, inZ, 0.0048);
         const pOut = proj(outX, outZ, 0.0048);
-        const pBermIn = proj(bermInX, bermInZ, 0.0056);
-        const pBermOut = proj(outX, outZ, 0.0056);
+        const pBermIn = proj(inX, inZ, 0.0056);
+        const pBermOut = proj(bermOutX, bermOutZ, 0.0056);
         const pSprayOut = proj(sprayOutX, sprayOutZ, 0.0042);
 
         const curV = arcLen * 0.72;
@@ -793,7 +892,7 @@ export function createPocketV63Overlay(THREE, scene, environment) {
             bermState,
             bmV,
             prevBermIn,
-            prevOut,
+            prevBermOut,
             pBermIn,
             pBermOut,
             bermCol,
@@ -803,11 +902,13 @@ export function createPocketV63Overlay(THREE, scene, environment) {
             prevV,
             curV,
           );
-          if (sprayWidth > 0.004) {
+        }
+        if (sprayWidth > 0.003) {
+          if (prevSprayBase) {
             spV = writeTexturedQuad(
               sprayState,
               spV,
-              prevOut,
+              prevSprayBase,
               prevSprayOut,
               pOut,
               pSprayOut,
@@ -819,11 +920,16 @@ export function createPocketV63Overlay(THREE, scene, environment) {
               curV,
             );
           }
+          prevSprayBase = pOut;
+          prevSprayOut = pSprayOut;
+        } else {
+          prevSprayBase = null;
+          prevSprayOut = null;
         }
         prevIn = pIn;
         prevOut = pOut;
         prevBermIn = pBermIn;
-        prevSprayOut = pSprayOut;
+        prevBermOut = pBermOut;
         prevV = curV;
       }
     }
