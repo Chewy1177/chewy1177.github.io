@@ -5,6 +5,11 @@
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
     <title>Monty movement library</title>
     <script>
+      if (!Object.hasOwn) {
+        Object.hasOwn = function (o, k) {
+          return Object.prototype.hasOwnProperty.call(o, k);
+        };
+      }
       if (new URLSearchParams(location.search).get('app') === 'pocket') {
         document.documentElement.classList.add('pocket-app');
         if (!document.querySelector('link[rel="manifest"]')) {
@@ -23,14 +28,94 @@
           window.__POCKET_INSTALLED__ = true;
           window.dispatchEvent(new CustomEvent('pocket-app-installed'));
         });
-      }
-    </script>
-    <script type="importmap">
-      {
-        "imports": {
-          "three": "/three/build/three.module.js",
-          "three/addons/": "/three/examples/jsm/"
-        }
+        (function () {
+          var bootErr = '';
+          var shown = false;
+          var showFallback = function (reason) {
+            if (window.__POCKET_APP_MOUNTED__ || shown) return;
+            shown = true;
+            var host = document.body || document.documentElement;
+            if (!host || document.getElementById('pk-boot-fallback')) return;
+            var wrap = document.createElement('div');
+            wrap.id = 'pk-boot-fallback';
+            wrap.setAttribute('role', 'alert');
+            wrap.style.cssText =
+              'position:fixed;inset:0;z-index:10050;display:flex;align-items:center;justify-content:center;padding:24px;background:#0b111d;color:#f8fafc;font:15px/1.5 system-ui,-apple-system,sans-serif;';
+            var card = document.createElement('div');
+            card.style.cssText =
+              'max-width:360px;width:100%;background:#131d2e;border:1px solid #2b3c57;border-radius:18px;padding:22px;box-shadow:0 16px 40px rgba(0,0,0,0.45);';
+            var h = document.createElement('h2');
+            h.textContent = 'Open Pocket Knife in Safari or Chrome';
+            h.style.cssText = 'margin:0 0 8px;font-size:18px;color:#9bcc15;';
+            var p = document.createElement('p');
+            p.textContent =
+              'This in-app browser blocked or stalled 3D startup. Tap the menu icon (\u22ef or \u22ee) and choose Open in Safari / Browser, or copy the link below.';
+            p.style.cssText = 'margin:0 0 12px;color:#e2e8f0;';
+            var detail = reason || bootErr;
+            if (detail) {
+              var pre = document.createElement('p');
+              pre.textContent = String(detail).slice(0, 180);
+              pre.style.cssText =
+                'margin:0 0 12px;padding:8px 10px;border-radius:8px;background:#0b111d;color:#94a3b8;font-size:12px;word-break:break-word;';
+              card.append(h, p, pre);
+            } else {
+              card.append(h, p);
+            }
+            var row = document.createElement('div');
+            row.style.cssText = 'display:flex;gap:10px;';
+            var copyBtn = document.createElement('button');
+            copyBtn.type = 'button';
+            copyBtn.textContent = 'Copy Link';
+            copyBtn.style.cssText =
+              'flex:1;min-height:44px;border:0;border-radius:12px;background:#9bcc15;color:#0b111d;font-weight:700;font-size:14px;';
+            copyBtn.onclick = function () {
+              var u = 'https://chewy1177.github.io/ksm-simulator/';
+              if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(u).then(
+                  function () {
+                    copyBtn.textContent = 'Copied!';
+                  },
+                  function () {
+                    window.prompt('Copy link:', u);
+                  },
+                );
+              } else {
+                window.prompt('Copy link:', u);
+              }
+            };
+            var reloadBtn = document.createElement('button');
+            reloadBtn.type = 'button';
+            reloadBtn.textContent = 'Reload';
+            reloadBtn.style.cssText =
+              'flex:1;min-height:44px;border:1px solid #3b4f6e;border-radius:12px;background:#1b283d;color:#f8fafc;font-weight:600;font-size:14px;';
+            reloadBtn.onclick = function () {
+              location.reload();
+            };
+            row.append(copyBtn, reloadBtn);
+            card.append(row);
+            wrap.append(card);
+            host.append(wrap);
+          };
+          var onErr = function (ev) {
+            var msg =
+              (ev && (ev.message || (ev.reason && (ev.reason.message || String(ev.reason))))) ||
+              'Startup error';
+            if (!bootErr) bootErr = msg;
+            if (!window.__POCKET_APP_MOUNTED__) showFallback(bootErr);
+          };
+          window.addEventListener('error', onErr);
+          window.addEventListener('unhandledrejection', onErr);
+          var timer = setTimeout(function () {
+            if (!window.__POCKET_APP_MOUNTED__) showFallback(bootErr);
+          }, 5500);
+          window.__POCKET_CLEAR_BOOT_WATCHDOG__ = function () {
+            clearTimeout(timer);
+            window.removeEventListener('error', onErr);
+            window.removeEventListener('unhandledrejection', onErr);
+            var el = document.getElementById('pk-boot-fallback');
+            if (el) el.remove();
+          };
+        })();
       }
     </script>
     <link rel="stylesheet" href="./casi-25.css" />
@@ -543,6 +628,6 @@
       </p>
       <div id="list-rows"></div>
     </section>
-    <script type="module" src="./research-catalogue.js"></script>
+    <script type="module" src="../pocket-bundle.js"></script>
   </body>
 </html>
