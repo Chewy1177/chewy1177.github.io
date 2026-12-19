@@ -174,7 +174,7 @@ export async function registerPocketPwa({
   for (const [name, content] of [
     ['theme-color', '#eef1eb'],
     ['apple-mobile-web-app-capable', 'yes'],
-    ['apple-mobile-web-app-title', 'KSM Simulator'],
+    ['apple-mobile-web-app-title', 'Pocket Knife'],
   ]) {
     let node = doc.querySelector(`meta[name="${name}"]`);
     if (!node) {

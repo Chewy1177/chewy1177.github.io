@@ -1,7 +1,7 @@
 {
   "id": "/viewer/manoeuvre-lab/pocket-knife",
-  "name": "Trackk KSM Simulator",
-  "short_name": "KSM Simulator",
+  "name": "Pocket Knife",
+  "short_name": "Pocket Knife",
   "description": "Monty's authored snowboard movement playground.",
   "start_url": "/viewer/manoeuvre-lab/research-catalogue.html?app=pocket&lesson=pocket-knife",
   "scope": "/viewer/manoeuvre-lab/",
