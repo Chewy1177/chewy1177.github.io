@@ -5,9 +5,11 @@ const quinticUnit = (x) => {
   return u * u * u * (u * (u * 6 - 15) + 10);
 };
 
+const smoothMin = (a, b, eps = 0.75) => 0.5 * (a + b - Math.hypot(a - b, eps));
+
 export const CASI_BIOMECHANICS_SPEC = Object.freeze({
   schema: 'TrackkCasiBiomechanicsV1',
-  revision: 'V8.6',
+  revision: 'V8.7',
   sources: Object.freeze([
     'CASI Reference Guide Ch.4 Skills Concept pp. 43-59',
     'CASI Reference Guide App.3 Physics & Biomechanics pp. 143-150',
@@ -41,7 +43,12 @@ export function computePocketDynamicEdgeDeg({
   const wideT = quinticUnit((w - 4.5) / 6.5);
   const euroBonus = 30.0 * carveT * inclT * (0.35 + 0.65 * wideT);
   const shortT = quinticUnit((3.6 - w) / 1.6);
-  const downT = weightMode === 'retraction' ? quinticUnit((amt - 120) / 100) : 0;
+  const downT =
+    weightMode === 'retraction'
+      ? quinticUnit((amt - 120) / 100)
+      : weightMode === 'mid-weighting'
+        ? 0.75 * quinticUnit((amt - 120) / 100)
+        : 0;
   const shortDynBonus = (4.5 + 4.5 * (c / 100)) * shortT * downT;
   return Math.round(
     clamp(baseEdge + euroBonus + shortDynBonus, 14, CASI_BIOMECHANICS_SPEC.maxEuroCarveEdgeDeg),
@@ -90,30 +97,33 @@ export function solveCasiEdgingTorsoPelvisAngles({
 } = {}) {
   const insideRoll = -boardRollDeg;
   const absRoll = Math.abs(boardRollDeg);
-  const insideSign = insideRoll >= 0 ? 1 : -1;
+  const insideSign = Math.tanh(insideRoll / 3.5);
   const duckHinge = clamp(1 - 1.6 * posiP, 0, 1);
-  const trunkAngToeDeg = Math.min(
+  const trunkAngToeDeg = smoothMin(
     absRoll * (0.45 - 0.05 * duckHinge),
     3.5 -
       0.5 * duckHinge +
       (0.24 - 0.05 * duckHinge) * absRoll +
       (2.5 - 0.7 * duckHinge) * shortAng,
+    0.75,
   );
   const medLong = 1 - 0.91 * shortGeom;
   const pelvMedLong = 1 - shortGeom;
-  const trunkAngHeelDeg = Math.min(
+  const trunkAngHeelDeg = smoothMin(
     absRoll * (0.65 + 0.22 * duckHinge * medLong) - 0.4 * duckHinge * shortGeom,
     5.0 +
       3.0 * duckHinge * medLong +
       (0.31 + 0.22 * duckHinge * medLong) * absRoll +
       (1.0 - 1.1 * duckHinge) * shortGeom,
+    0.95,
   );
-  const pelvHeelRefDeg = Math.min(
+  const pelvHeelRefDeg = smoothMin(
     absRoll * (0.65 + 0.22 * duckHinge * pelvMedLong) - 0.3 * duckHinge * shortGeom,
     5.0 +
       3.0 * duckHinge * pelvMedLong +
       (0.31 + 0.22 * duckHinge * pelvMedLong) * absRoll +
       0.7 * shortGeom,
+    0.95,
   );
   const pelvAngToeDeg = trunkAngToeDeg * 0.65 * (1 - 0.65 * posiP);
   const pelvAngHeelDeg =
@@ -174,10 +184,9 @@ export function solvePocketCasiTurnBiomechanics({
   const toeSign = stanceSign;
   const insideRoll = -boardRollDeg;
   const absRoll = Math.abs(boardRollDeg);
-  const insideSign = insideRoll >= 0 ? 1 : -1;
+  const insideSign = Math.tanh(insideRoll / 3.5);
 
-  const rawHeelT = clamp((-toeSign * insideRoll) / 3.5, -1, 1) * 0.5 + 0.5;
-  const heelBlend = rawHeelT * rawHeelT * (3 - 2 * rawHeelT);
+  const heelBlend = 0.5 * (1 + Math.tanh((-toeSign * insideRoll) / 3.2));
 
   const absLoad = clamp(absRoll / Math.max(8, refAmpDeg), 0, 1);
   const smoothLoad = absLoad * absLoad * (3 - 2 * absLoad);
@@ -259,7 +268,7 @@ export function solvePocketCasiTurnBiomechanics({
       ? (-0.046 * midWeightDrive +
           0.024 * effIncl -
           (0.036 + 0.018 * heelBlend) * shortAng -
-          0.026 * dynShort) *
+          0.038 * dynShort * midWeightDrive) *
           (1 - 0.85 * posiP) +
         0.006 * posiP
       : (0.041 * upWeightDrive + 0.005 * effIncl + 0.012 * shortAng) * (1 - 0.75 * posiP);
@@ -336,7 +345,9 @@ export function solvePocketCasiTurnBiomechanics({
       ? isCompactTrans
         ? dynShort *
           (0.028 * initiationOpen -
-            (0.026 + 0.036 * heelBlend) * retractionDrive * reboundRetractWave)
+            (0.026 + 0.036 * heelBlend) *
+              (isDown ? retractionDrive : midWeightDrive * 1.15) *
+              reboundRetractWave)
         : dynShort *
           (0.026 * (0.35 + 0.65 * heelBlend) * initiationOpen -
             (0.014 + 0.058 * heelBlend) * completionPulse)
@@ -387,7 +398,7 @@ export function solvePocketCasiTurnBiomechanics({
   );
 
   const pedalWave = (Math.sin(twoTheta) * turnSin2) / 0.649519052838329;
-  const retractDepthFade = quinticUnit((py + 0.096) / 0.055);
+  const retractDepthFade = 0.5 * (1 + Math.tanh((py + 0.0685) / 0.018));
   const alpinePedalFade = Math.pow(clamp(1 - 1.15 * posiP, 0, 1), 1.5) * (1 - alpineS);
   const heelPedalTaper = 1 - 0.44 * heelBlend;
   const pedalModeGain = (isCompactTrans ? 1.1 : 0.78) * heelPedalTaper;
@@ -427,6 +438,21 @@ export function solvePocketCasiTurnBiomechanics({
     -0.25,
     0.25,
   );
+
+  if (isCompactTrans) {
+    const rollRad = (clamp(boardRollDeg, -65, 65) * Math.PI) / 180;
+    const absSinRoll = Math.abs(Math.sin(rollRad));
+    const cuspEps = 0.16;
+    const transFade = (1 - smoothLoad) * (1 - smoothLoad) * (1 - smoothLoad);
+    const deltaLiftY =
+      1.05 *
+      halfWidthM *
+      (absSinRoll - (Math.hypot(absSinRoll, cuspEps) - cuspEps)) *
+      transFade *
+      (1 - posiP);
+    px = clamp(px - Math.sin(rollRad) * deltaLiftY, -0.25, 0.25);
+    py = clamp(py - Math.cos(rollRad) * deltaLiftY, minPyFloor, posiP > 0.05 ? 0.072 : 0.12);
+  }
 
   const compactConeFade = clamp((0.5 - posiP) / 0.12, 0, 1);
   const coneActive = isCompactTrans ? compactConeFade : clamp(shortAng / 0.18, 0, 1);

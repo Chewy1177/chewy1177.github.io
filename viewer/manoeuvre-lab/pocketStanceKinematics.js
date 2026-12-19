@@ -298,7 +298,7 @@ export function computePosiStanceKinematics({
 
   // 4. Extra thoracic-lumbar lateral C-bend on heelside angulation (reduces waist fold in Posi)
   // Applied in board roll direction (opposite board roll when angulating)
-  const insideSign = -boardRollDeg >= 0 ? 1 : -1;
+  const insideSign = Math.tanh(-boardRollDeg / 4.5);
   const trunkSideBendExtraDeg = insideSign * (6.5 * p * styleBias * smoothLoad * wHeel);
 
   // 5. Rear-knee-behind-front-knee-pit tuck (per-side knee pole yaw in rotated foot frame)
@@ -308,19 +308,19 @@ export function computePosiStanceKinematics({
   const frontKneeYaw = -noseSign * (2.5 * p + 2.5 * wToe * fE * p);
   const rearKneeYaw = noseSign * (13.0 * p * (0.55 + 0.45 * fE) * (0.45 + 0.55 * styleBias));
   const kneePoleYawBySide = {
-    [frontSide]: Number(frontKneeYaw.toFixed(2)),
-    [rearSide]: Number(rearKneeYaw.toFixed(2)),
+    [frontSide]: frontKneeYaw,
+    [rearSide]: rearKneeYaw,
   };
 
   return {
-    posiFactor: Number(p.toFixed(3)),
+    posiFactor: p,
     bisectorDeg: Number(psiBis.toFixed(1)),
-    pelvisYawBoardDeg: Number(pelvisYawBoardDeg.toFixed(2)),
-    chestExtraYawBoardDeg: Number(chestExtraYawBoardDeg.toFixed(2)),
-    pelvisAdvanceBoardZ: Number(pelvisAdvanceBoardZ.toFixed(4)),
-    pelvisHeightDeltaY: Number(pelvisHeightDeltaY.toFixed(4)),
-    pelvisLateralShiftBoardX: Number(pelvisLateralShiftBoardX.toFixed(4)),
-    trunkSideBendExtraDeg: Number(trunkSideBendExtraDeg.toFixed(2)),
+    pelvisYawBoardDeg,
+    chestExtraYawBoardDeg,
+    pelvisAdvanceBoardZ,
+    pelvisHeightDeltaY,
+    pelvisLateralShiftBoardX,
+    trunkSideBendExtraDeg,
     kneePoleYawBySide,
   };
 }

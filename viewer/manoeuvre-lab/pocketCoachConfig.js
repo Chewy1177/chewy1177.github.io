@@ -1,11 +1,11 @@
 // Coach Mode presets, clean Level 1-4 mandatory turns, speed stops, and live turn-phase helpers
-// for Trackk KSM Simulator V8.6.
+// for Trackk KSM Simulator V8.7.
 
 export const POCKET_KNIFE_VERSION = Object.freeze({
-  version: '2.19.1',
-  engine: 'V8.6',
-  buildNumber: 22,
-  label: 'KSM Simulator v2.19.1 · Build #22 · KSM V8.6',
+  version: '2.20.0',
+  engine: 'V8.7',
+  buildNumber: 23,
+  label: 'KSM Simulator v2.20.0 · Build #23 · KSM V8.7',
 });
 
 export const POCKET_OUTFIT_PRESETS = Object.freeze([
@@ -37,7 +37,7 @@ export const POCKET_OUTFIT_PRESETS = Object.freeze([
 ]);
 
 export const POCKET_DEFAULT_SPEED = 1;
-export const POCKET_SPEED_STOPS = Object.freeze([0.5, 0.75, 1, 1.25, 1.5]);
+export const POCKET_SPEED_STOPS = Object.freeze([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5]);
 export const POCKET_SWITCH_TURN_COUNTS = Object.freeze([2, 3, 4]);
 export const DEFAULT_SWITCH_TURN_COUNT = 3;
 
@@ -181,8 +181,8 @@ export const LEVEL_MANDATORY_TURNS = Object.freeze([
         carvePct: 40,
         movement: 'blend',
         edgeDeg: 26,
-        weightMode: 'retraction',
-        weightAmount: 150,
+        weightMode: 'mid-weighting',
+        weightAmount: 140,
         inclinationPct: 20,
         stance: 'regular',
       },
@@ -219,8 +219,8 @@ export const LEVEL_MANDATORY_TURNS = Object.freeze([
         carvePct: 45,
         movement: 'blend',
         edgeDeg: 28,
-        weightMode: 'retraction',
-        weightAmount: 160,
+        weightMode: 'mid-weighting',
+        weightAmount: 145,
         inclinationPct: 10,
         stance: 'regular',
       },
@@ -235,8 +235,8 @@ export const LEVEL_MANDATORY_TURNS = Object.freeze([
         carvePct: 50,
         movement: 'blend',
         edgeDeg: 26,
-        weightMode: 'retraction',
-        weightAmount: 140,
+        weightMode: 'mid-weighting',
+        weightAmount: 125,
         inclinationPct: 30,
         stance: 'regular',
       },
@@ -285,8 +285,8 @@ export function findMandatoryTurnById(id) {
 }
 
 /**
- * Step playback speed through the canonical 50%–150% quick-toggle increments
- * (0.5x, 0.75x, 1.0x, 1.25x, 1.5x), wrapping cleanly from 1.5x back down to 0.5x.
+ * Step playback speed through the canonical 50% to 250% quick-toggle increments
+ * (0.5x, 0.75x, 1.0x, 1.25x, 1.5x, 1.75x, 2.0x, 2.25x, 2.5x), wrapping cleanly from 2.5x back down to 0.5x.
  */
 export function nextPocketSpeed(currentSpeed, stops = POCKET_SPEED_STOPS) {
   const cur = Number.isFinite(Number(currentSpeed)) ? Number(currentSpeed) : POCKET_DEFAULT_SPEED;
@@ -345,8 +345,8 @@ export const COACH_STORY_PRESETS = Object.freeze([
     movement: 'blend',
     edgeDeg: 26,
     widthM: 3.0,
-    weightMode: 'extension',
-    weightAmount: 120,
+    weightMode: 'mid-weighting',
+    weightAmount: 140,
     inclinationPct: 15,
     bindingPreset: 'duck',
     frontDeg: 15,
@@ -359,7 +359,7 @@ export const COACH_STORY_PRESETS = Object.freeze([
     label: 'Down-Unweight',
     shortLabel: 'Down-Unw',
     tag: 'L3–L4',
-    summary: 'Active leg retraction cross-under through edge change',
+    summary: 'Steep & bumpy cross-under leg retraction through edge change',
     carvePct: 50,
     movement: 'blend',
     edgeDeg: 26,

@@ -118,16 +118,14 @@ export function evaluateGoldenNeutralWaveform(uRaw = 0, boardRollDeg = null) {
     0.82 * Math.sin(2 * theta - 0.32) +
     0.22 * Math.sin(4 * theta - 0.34) +
     0.06 * Math.cos(6 * theta - 0.15);
-  const foreAftDeg =
-    rawForeWave >= 0
-      ? KSM_AUTOTUNE_SPEC.foreAftNeutralDeg +
-        KSM_AUTOTUNE_SPEC.foreAftSwingDeg * clamp(rawForeWave / 0.945, 0, 1)
-      : KSM_AUTOTUNE_SPEC.foreAftNeutralDeg - 1.0 * clamp(-rawForeWave / 0.925, 0, 1);
+  const sFore = Math.tanh(rawForeWave / 0.88);
+  const foreAftDeg = KSM_AUTOTUNE_SPEC.foreAftNeutralDeg + 1.7 * sFore + 0.7 * sFore * sFore;
 
   // 3. Centripetal-Balanced Lateral Stack: side(u) = 0.31 * edge(u) with soft tanh ceiling (±9.2° nominal, ±16° max)
   const sideLeanDeg = buildAttenuatedStream(effectiveEdgeDeg * KSM_AUTOTUNE_SPEC.sideLeanRatio, {
     ceiling: KSM_AUTOTUNE_SPEC.sideLeanCeilingDeg,
     knee: KSM_AUTOTUNE_SPEC.sideLeanNominalDeg / KSM_AUTOTUNE_SPEC.sideLeanCeilingDeg,
+    deadband: 0,
   });
 
   // 4. Progressive Torso Lead/Follow (+0.384 follow ratio + 7.6° anticipatory opening across |edge| < 8°)
@@ -339,6 +337,7 @@ export function applyKsmAutoTuneToMotion(result, opts = {}, lesson = {}) {
   const cyclicForeAftDeg = buildAttenuatedStream(golden.foreAftDeg, {
     ceiling: KSM_AUTOTUNE_SPEC.foreAftCeilingDeg,
     knee: 0.78,
+    deadband: 0,
   });
 
   // 3. Progressive Torso Lead/Follow (+0.384 follow ratio + 7.6° anticipatory opening across |edge|<8°, WHIP_K = 1.08)
@@ -446,6 +445,7 @@ export function applyKsmAutoTuneToMotion(result, opts = {}, lesson = {}) {
         {
           ceiling: bio.pzCeiling,
           knee: 0.78,
+          deadband: 0,
         },
       );
       trunkZDeg = bio.trunkZDeg;
@@ -550,6 +550,7 @@ export function applyKsmAutoTuneToMotion(result, opts = {}, lesson = {}) {
         {
           ceiling: pzCeiling,
           knee: 0.78,
+          deadband: 0,
         },
       );
       const solvedLegacy = solveCasiEdgingTorsoPelvisAngles({
@@ -582,8 +583,7 @@ export function applyKsmAutoTuneToMotion(result, opts = {}, lesson = {}) {
     // World-turn-direction signed cue (+1 left turn, -1 right turn; switch-consistent in Pocket Knife)
     const turnSignSmooth = Math.tanh(-boardRollDeg / 6.0);
     const worldTurnSmooth = isPocketLesson ? travelSign * turnSignSmooth : turnSignSmooth;
-    const deepSquatSteerFade =
-      quinticSmooth(clamp((py + 0.115) / 0.065, 0, 1)) * (1 - 0.55 * posiP);
+    const deepSquatSteerFade = 0.5 * (1 + Math.tanh((py + 0.0825) / 0.036)) * (1 - 0.55 * posiP);
     // Corridor-aware sequential knee steering + Posi-Posi rear-knee-behind-front-knee-pit tuck
     if (motion.model.kneePoleYawDeg == null && motion.model.kneePoleYawBySide == null) {
       const corridorSteerM = clamp(parseFinite(opts.corridorWidthM, 6.5), 2, 18);

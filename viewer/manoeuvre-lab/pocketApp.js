@@ -73,10 +73,7 @@ export function mountPocketApp({ document: doc, window: win, onLayout = () => {}
   const quickSpeedBtn = element('button', 'pk-qp-btn pk-qp-speed', '1.0×');
   quickSpeedBtn.id = 'pk-quick-speed';
   quickSpeedBtn.type = 'button';
-  quickSpeedBtn.setAttribute(
-    'aria-label',
-    'Cycle playback speed between 50%, 75%, 100%, 125%, and 150%',
-  );
+  quickSpeedBtn.setAttribute('aria-label', 'Cycle playback speed from 50% to 250%');
 
   const quickBasicBtn = element('button', 'pk-qp-btn pk-qp-reset', '↺');
   quickBasicBtn.id = 'pk-quick-basic';
